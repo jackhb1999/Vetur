@@ -1,0 +1,39 @@
+{
+  "properties": {
+    "autoFixJsconfig": {
+      "type": "boolean",
+      "title": "Auto-fix jsconfig.json / tsconfig.json",
+      "description": "Automatically apply Vue 2 compiler options for vtsls when a Vue 2 project is opened or its config is saved. A .vetur.bak backup is kept.",
+      "default": false,
+      "group": "jsconfig.json"
+    },
+    "strictFunctionTypes": {
+      "type": "boolean",
+      "title": "Require strictFunctionTypes",
+      "description": "Vue 2.7 types need strictFunctionTypes (or strict) enabled to infer methods and computed on this in templates; otherwise jump-to-definition resolves to nothing.",
+      "default": true,
+      "group": "jsconfig.json"
+    },
+    "manageAlias": {
+      "type": "boolean",
+      "title": "Manage @/* path alias",
+      "description": "Add baseUrl and paths[\"@/*\"] -> src/* for Vue CLI / webpack projects so vtsls resolves @/ imports.",
+      "default": true,
+      "group": "jsconfig.json"
+    },
+    "checkServerVersion": {
+      "type": "boolean",
+      "title": "Check Vue Language Server version",
+      "description": "Warn when the installed @vue/language-server is 3.1+ (Vue 2 support was removed).",
+      "default": true,
+      "group": "Vue Language Server"
+    },
+    "expectedVueLanguageServerVersion": {
+      "type": "string",
+      "title": "Expected Vue Language Server version",
+      "description": "Version line suitable for Vue 2 projects. In OpenIDEA set Settings › Language Servers › Vue Language Server version (toolDownloads.vueLanguageServerVersion) to 3.0.x; 3.1+ dropped Vue 2 support.",
+      "default": "3.0.x",
+      "group": "Vue Language Server"
+    }
+  }
+}

@@ -1,0 +1,11 @@
+/target/
+/dist/
+/*.oiplugin
+
+.openidea/
+
+
+Package.md
+
+index.json
+

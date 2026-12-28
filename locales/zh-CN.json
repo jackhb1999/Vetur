@@ -1,0 +1,8 @@
+{
+  "Vetur: Diagnose Vue 2 Setup": "Vetur: 诊断 Vue 2 配置",
+  "Vetur: Fix jsconfig.json for Vue 2": "Vetur: 修复 Vue 2 的 jsconfig.json",
+  "Vetur: Pin Vue Language Server to 3.0.x": "Vetur: 将 Vue Language Server 固定为 3.0.x",
+  "Vetur: Open": "Vetur: 打开",
+  "Vetur: Open Settings": "Vetur: 打开设置",
+  "Vue 2 Adaptation": "Vue 2 适配"
+}

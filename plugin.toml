@@ -1,0 +1,115 @@
+id = "jackhb1999.vetur"
+name = "Vetur"
+version = "0.0.1"
+description = """
+### 中文
+OpenIDEA 的 Vue 2 配置适配插件。
+
+语法高亮、补全、跳转等能力由 OpenIDEA 中语言服务器的 `vtsls` + `vue-language-server`
+（hybrid 模式）提供；本插件只负责把它们适配到 Vue 2 项目：
+
+- 识别 Vue 2 项目，检查 `jsconfig.json` / `tsconfig.json` 中影响 vtsls 解析与跳转的
+  配置项（`strictFunctionTypes`、`allowJs`、`@/*` 路径别名、`moduleResolution`、
+  `include`、`experimentalDecorators`）。
+- 按需或自动修复配置，保留注释与尾随逗号，并生成 `.vetur.bak` 备份。
+- 检测 `@vue/language-server` 版本：3.1+ 已不支持 Vue 2，提示将 IDE 管理的
+  Vue Language Server 固定为 `3.0.x`。
+
+### English
+Vue 2 configuration adapter for OpenIDEA.
+
+Syntax highlighting, completion and go-to-definition are provided by OpenIDEA's
+`vtsls` + `vue-language-server` (hybrid mode). Vetur only adapts their project
+configuration for Vue 2:
+
+- Detects Vue 2 projects and checks `jsconfig.json` / `tsconfig.json` for the options
+  vtsls needs (`strictFunctionTypes`, `allowJs`, `@/*` paths, `moduleResolution`,
+  `include`, `experimentalDecorators`).
+- Patches the config safely (preserves comments and trailing commas, keeps a
+  `.vetur.bak` backup) on demand or automatically.
+- Warns when `@vue/language-server` is newer than 3.0.x (3.1+ dropped Vue 2)
+  and shows how to pin the IDE-managed server to `3.0.x`.
+
+
+"""
+authors = ["jackhb1999"]
+license = "MIT"
+change-notes = """
+## 0.0.1
+
+### 中文
+- 首个 Vue 2 配置适配版本。
+- 诊断并修复 `jsconfig.json` / `tsconfig.json`，让 vtsls 与 Vue 2 模板跳转正常生效。
+- 检测不支持 Vue 2 的 Vue Language Server 版本（3.1+），并引导固定到 3.0.x。
+### English
+- First release of the Vue 2 configuration adapter.
+- Diagnoses and fixes `jsconfig.json` / `tsconfig.json` for vtsls + Vue 2 template navigation.
+- Detects unsupported Vue Language Server versions (3.1+) and guides pinning to 3.0.x.
+
+
+"""
+categories = ["frameworks", "tools"]
+icon = "icon.svg"
+engines.openidea = "^1.20"
+wasm = "dist/plugin.wasm"
+activation = [
+    "on-language:vue",
+    "on-view:vetur",
+    "on-event:file-saved",
+    "on-event:files-changed",
+    "on-command:*",
+]
+
+[capabilities]
+required = ["project.read", "project.write", "events"]
+optional = ["clipboard"]
+
+[capabilities.reasons]
+"project.read" = "Reads package.json, jsconfig.json / tsconfig.json and installed language-server versions to diagnose the Vue 2 setup."
+"project.write" = "Patches jsconfig.json / tsconfig.json (with a .vetur.bak backup) only when you run a fix or enable auto-fix."
+"events" = "Refreshes the Vue 2 configuration diagnosis when project files are saved or changed."
+"clipboard" = "Copies the recommended Vue Language Server version setting to the clipboard."
+
+[[contributes.views]]
+id = "vetur"
+title = "Vetur"
+icon = "icon.svg"
+location = "right"
+
+[[contributes.commands]]
+id = "diagnose"
+title = "Vetur: Diagnose Vue 2 Setup"
+category = "Vetur"
+
+[[contributes.commands]]
+id = "fix-jsconfig"
+title = "Vetur: Fix jsconfig.json for Vue 2"
+category = "Vetur"
+
+[[contributes.commands]]
+id = "fix-version"
+title = "Vetur: Pin Vue Language Server to 3.0.x"
+category = "Vetur"
+
+[[contributes.commands]]
+id = "open-view"
+title = "Vetur: Open"
+category = "Vetur"
+
+[[contributes.commands]]
+id = "open-settings"
+title = "Vetur: Open Settings"
+category = "Vetur"
+
+[[contributes.commands]]
+id = "open-config"
+title = "Vetur: Open Project Config"
+category = "Vetur"
+
+[contributes.settings]
+title = "Vetur"
+
+[[contributes.settings.pages]]
+id = "vue2"
+title = "Vue 2 Adaptation"
+schema = "settings/vetur.json"
