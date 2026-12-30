@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 pub struct ConfigSettings {
     pub strict_function_types: bool,
     pub manage_alias: bool,
+    pub manage_vue_compiler_options: bool,
 }
 
 impl Default for ConfigSettings {
@@ -16,6 +17,7 @@ impl Default for ConfigSettings {
         Self {
             strict_function_types: true,
             manage_alias: true,
+            manage_vue_compiler_options: true,
         }
     }
 }
@@ -48,6 +50,16 @@ impl ConfigState {
             text: String::new(),
             exists: false,
             parsed: None,
+        }
+    }
+
+    /// The unsaved text the editor is showing, for live diagnostics and quick fixes.
+    pub fn from_text(name: &'static str, text: &str) -> Self {
+        Self {
+            name,
+            text: text.to_owned(),
+            exists: true,
+            parsed: jsonc::parse_object(text).ok(),
         }
     }
 
@@ -85,6 +97,15 @@ pub enum ConfigIssue {
     },
     /// The `@/*` webpack alias has no matching `paths` entry.
     Alias,
+    /// `vueCompilerOptions` is missing or does not match the project's Vue 2 version.
+    VueCompilerOptions {
+        /// The block this Vue version requires.
+        expected: Value,
+        actual: String,
+        /// `true` when the block is absent; a wrong value is an error, a missing
+        /// block only a warning.
+        missing: bool,
+    },
 }
 
 impl ConfigIssue {
@@ -102,6 +123,7 @@ impl ConfigIssue {
                 other => other,
             },
             Self::Alias => "path-alias",
+            Self::VueCompilerOptions { .. } => "vue-compiler-options",
         }
     }
 
@@ -109,7 +131,7 @@ impl ConfigIssue {
     pub fn fixable(&self) -> bool {
         match self {
             Self::Option { fixable, .. } => *fixable,
-            Self::Missing | Self::Alias => true,
+            Self::Missing | Self::Alias | Self::VueCompilerOptions { .. } => true,
             Self::InvalidJson | Self::Extends(_) => false,
         }
     }
@@ -133,6 +155,21 @@ pub fn analyze(
 
     let mut issues = Vec::new();
     let options = state.options();
+
+    // `@vue/language-tools` reads `vueCompilerOptions` from this same file and
+    // otherwise assumes Vue 3, which breaks template types for a Vue 2 project.
+    if settings.manage_vue_compiler_options && !vue_compiler_options_ok(state, project) {
+        let member = state
+            .parsed
+            .as_ref()
+            .and_then(|root| root.member("vueCompilerOptions"));
+        issues.push(ConfigIssue::VueCompilerOptions {
+            actual: member
+                .map_or_else(|| "missing".to_owned(), |m| json_value_text(&m.value.value)),
+            missing: member.is_none(),
+            expected: project.vue_compiler_options(),
+        });
+    }
 
     // Vue 2.7's `this` inference for Options API needs strictFunctionTypes or strict.
     // Without it, jump-to-definition and hover inside templates resolve to nothing.
@@ -215,26 +252,102 @@ pub fn fix(
     project: &VueProject,
     settings: &ConfigSettings,
 ) -> Result<String, String> {
-    if !state.exists {
-        return Ok(default_jsconfig());
+    let state = patchable(state)?;
+    let patch = required_patch(&state, project, settings);
+    apply_patch(&state, &patch)
+}
+
+/// Computes the patched text that resolves only the issue with this stable key,
+/// so a quick fix changes one setting instead of every finding at once.
+pub fn fix_issue(
+    state: &ConfigState,
+    project: &VueProject,
+    settings: &ConfigSettings,
+    key: &str,
+) -> Result<Option<String>, String> {
+    let wanted = entries_for_issue(key);
+    if wanted.is_empty() {
+        return Ok(None);
     }
+    let state = patchable(state)?;
+    let full = required_patch(&state, project, settings);
+    let entries: Vec<Entry> = full
+        .entries
+        .into_iter()
+        .filter(|entry| wanted.contains(&entry.key))
+        .collect();
+    let removals = if key == "vue-compiler-options" {
+        full.removals
+    } else {
+        Vec::new()
+    };
+    if entries.is_empty() && removals.is_empty() {
+        return Ok(None);
+    }
+    apply_patch(&state, &Patch { entries, removals }).map(Some)
+}
+
+/// The entries to write and the incompatible keys to delete.
+#[derive(Default)]
+struct Patch {
+    entries: Vec<Entry>,
+    /// `(section, keys)`: delete `keys` from `section`.
+    removals: Vec<(&'static str, &'static [&'static str])>,
+}
+
+/// The entries that resolve the issue with this stable key.
+fn entries_for_issue(key: &str) -> &'static [&'static str] {
+    match key {
+        "strict-function-types" => &["strictFunctionTypes"],
+        "allow-js" => &["allowJs"],
+        "module-resolution" => &["moduleResolution"],
+        "experimental-decorators" => &["experimentalDecorators"],
+        "path-alias" => &["baseUrl", "paths"],
+        "include" => &["include"],
+        "vue-compiler-options" => &["vueCompilerOptions"],
+        _ => &[],
+    }
+}
+
+/// The state to patch: an existing file as it is, a missing one as the Vue 2 template.
+fn patchable(state: &ConfigState) -> Result<ConfigState, String> {
+    // A project without a config starts from the Vue 2 template and then follows
+    // the same patch path as an existing file.
+    let state = if state.exists {
+        state.clone()
+    } else {
+        let text = default_jsconfig();
+        ConfigState {
+            name: "jsconfig.json",
+            parsed: jsonc::parse_object(&text).ok(),
+            text,
+            exists: true,
+        }
+    };
     if state.parsed.is_none() || state.extends().is_some() {
         return Err("cannot safely patch an unparsable or `extends` config".into());
     }
+    Ok(state)
+}
 
-    let entries = required_entries(state, project, settings);
-    jsonc::patch_object(
+fn apply_patch(state: &ConfigState, patch: &Patch) -> Result<String, String> {
+    let text = jsonc::patch_object(
         &state.text,
         Some("compilerOptions"),
-        &compiler_entries(&entries),
+        &compiler_entries(&patch.entries),
     )
-    .and_then(|text| patch_root_entries(&text, &root_entries(&entries)))
+    .and_then(|text| patch_root_entries(&text, &root_entries(&patch.entries)))?;
+    let mut text = text;
+    for (section, keys) in &patch.removals {
+        text = jsonc::remove_members(&text, Some(section), keys)?;
+    }
+    Ok(text)
 }
 
 fn compiler_entries(entries: &[Entry]) -> Vec<Entry> {
     entries
         .iter()
-        .filter(|e| e.key != "include")
+        .filter(|e| !is_root_entry(e.key))
         .cloned()
         .collect()
 }
@@ -242,40 +355,59 @@ fn compiler_entries(entries: &[Entry]) -> Vec<Entry> {
 fn root_entries(entries: &[Entry]) -> Vec<Entry> {
     entries
         .iter()
-        .filter(|e| e.key == "include")
+        .filter(|e| is_root_entry(e.key))
         .cloned()
         .collect()
 }
 
-fn required_entries(
-    state: &ConfigState,
-    project: &VueProject,
-    settings: &ConfigSettings,
-) -> Vec<Entry> {
-    let mut entries = Vec::new();
+/// Keys that live at the top level of the config instead of under `compilerOptions`.
+fn is_root_entry(key: &str) -> bool {
+    matches!(key, "include" | "vueCompilerOptions")
+}
+
+fn required_patch(state: &ConfigState, project: &VueProject, settings: &ConfigSettings) -> Patch {
+    let mut patch = Patch::default();
     let options = state.options();
+    if settings.manage_vue_compiler_options && !vue_compiler_options_ok(state, project) {
+        patch.entries.push(Entry::merge(
+            "vueCompilerOptions",
+            project.vue_compiler_options(),
+        ));
+        let incompatible = incompatible_vue_compiler_options(project);
+        if !incompatible.is_empty() {
+            patch.removals.push(("vueCompilerOptions", incompatible));
+        }
+    }
     if settings.strict_function_types
         && !is_true(options, "strictFunctionTypes")
         && !is_true(options, "strict")
     {
-        entries.push(Entry::new("strictFunctionTypes", json!(true)));
+        patch
+            .entries
+            .push(Entry::new("strictFunctionTypes", json!(true)));
     }
     if state.name == "tsconfig.json" && !is_true(options, "allowJs") {
-        entries.push(Entry::new("allowJs", json!(true)));
+        patch.entries.push(Entry::new("allowJs", json!(true)));
     }
     if let Some(value) = option_text(options, "moduleResolution")
         && ["\"bundler\"", "\"node16\"", "\"nodenext\""].contains(&value.as_str())
     {
-        entries.push(Entry::new("moduleResolution", json!("node")));
+        patch
+            .entries
+            .push(Entry::new("moduleResolution", json!("node")));
     }
     if project.uses_decorators && !is_true(options, "experimentalDecorators") {
-        entries.push(Entry::new("experimentalDecorators", json!(true)));
+        patch
+            .entries
+            .push(Entry::new("experimentalDecorators", json!(true)));
     }
     if settings.manage_alias && project.uses_alias && !has_at_alias(options) {
         if option_text(options, "baseUrl").is_none() {
-            entries.push(Entry::new("baseUrl", json!(".")));
+            patch.entries.push(Entry::new("baseUrl", json!(".")));
         }
-        entries.push(Entry::merge("paths", json!({"@/*": ["src/*"]})));
+        patch
+            .entries
+            .push(Entry::merge("paths", json!({"@/*": ["src/*"]})));
     }
     if state
         .parsed
@@ -283,9 +415,11 @@ fn required_entries(
         .and_then(|r| r.member("include"))
         .is_none()
     {
-        entries.push(Entry::new("include", json!(["src/**/*"])));
+        patch
+            .entries
+            .push(Entry::new("include", json!(["src/**/*"])));
     }
-    entries
+    patch
 }
 
 fn patch_root_entries(text: &str, entries: &[Entry]) -> Result<String, String> {
@@ -299,6 +433,42 @@ fn is_true(options: Option<&Node>, key: &str) -> bool {
     options
         .and_then(|o| o.member(key))
         .is_some_and(|m| m.value.value == json!(true))
+}
+
+/// `vueCompilerOptions` keys that contradict the project's Vue 2 version.
+///
+/// `experimentalCompatMode` is the composition-API shim for Vue < 2.7; on 2.7
+/// it changes how `@vue/language-tools` resolves types and must be removed.
+fn incompatible_vue_compiler_options(project: &VueProject) -> &'static [&'static str] {
+    if project.minor >= 7 {
+        &["experimentalCompatMode"]
+    } else {
+        &[]
+    }
+}
+
+/// Whether the config's `vueCompilerOptions` satisfies the project's Vue version.
+fn vue_compiler_options_ok(state: &ConfigState, project: &VueProject) -> bool {
+    let expected = project.vue_compiler_options();
+    let forbidden = incompatible_vue_compiler_options(project);
+    state.parsed.as_ref().is_some_and(|root| {
+        root.member("vueCompilerOptions").is_some_and(|m| {
+            matches_vue_compiler_options(&m.value.value, &expected)
+                && !forbidden.iter().any(|key| m.value.value.get(key).is_some())
+        })
+    })
+}
+
+/// Whether `actual` carries every expected `vueCompilerOptions` key; extra keys
+/// such as `plugins` or `extensions` are allowed.
+fn matches_vue_compiler_options(actual: &Value, expected: &Value) -> bool {
+    actual.as_object().is_some_and(|actual| {
+        expected.as_object().is_some_and(|expected| {
+            expected
+                .iter()
+                .all(|(key, value)| actual.get(key) == Some(value))
+        })
+    })
 }
 
 fn option_text(options: Option<&Node>, key: &str) -> Option<String> {
@@ -411,7 +581,7 @@ mod tests {
     #[test]
     fn strict_true_is_enough_for_template_navigation() {
         let mut files = MemoryFiles::default();
-        files.0.insert("jsconfig.json".into(), r#"{"compilerOptions": {"strict": true, "allowJs": true, "baseUrl": ".", "paths": {"@/*": ["src/*"]}}, "include": ["src/**/*"]}"#.into());
+        files.0.insert("jsconfig.json".into(), r#"{"compilerOptions": {"strict": true, "allowJs": true, "baseUrl": ".", "paths": {"@/*": ["src/*"]}}, "include": ["src/**/*"], "vueCompilerOptions": {"target": 2.7}}"#.into());
         let state = ConfigState::load(&files);
         assert!(analyze(&state, &vue_project(), &ConfigSettings::default()).is_empty());
     }
@@ -466,11 +636,181 @@ mod tests {
     }
 
     #[test]
+    fn requires_vue_compiler_options_target_for_vue_2_7() {
+        let mut files = MemoryFiles::default();
+        files.0.insert(
+            "jsconfig.json".into(),
+            r#"{"compilerOptions": {"strict": true, "allowJs": true, "baseUrl": ".", "paths": {"@/*": ["src/*"]}}, "include": ["src/**/*"]}"#.into(),
+        );
+        let state = ConfigState::load(&files);
+        let issue = analyze(&state, &vue_project(), &ConfigSettings::default())
+            .into_iter()
+            .find(|i| i.key() == "vue-compiler-options")
+            .expect("missing vueCompilerOptions should be reported");
+        assert_eq!(
+            issue,
+            ConfigIssue::VueCompilerOptions {
+                expected: json!({"target": 2.7}),
+                actual: "missing".into(),
+                missing: true,
+            }
+        );
+
+        let patched = fix(&state, &vue_project(), &ConfigSettings::default()).unwrap();
+        assert_eq!(
+            jsonc::parse_object(&patched)
+                .unwrap()
+                .member("vueCompilerOptions")
+                .unwrap()
+                .value
+                .value,
+            json!({"target": 2.7})
+        );
+        assert!(
+            analyze(
+                &ConfigState {
+                    text: patched.clone(),
+                    exists: true,
+                    parsed: jsonc::parse_object(&patched).ok(),
+                    ..state
+                },
+                &vue_project(),
+                &ConfigSettings::default()
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn older_vue_two_needs_experimental_compat_mode_and_keeps_other_keys() {
+        let mut files = MemoryFiles::default();
+        files.0.insert(
+            "package.json".into(),
+            r#"{"dependencies": {"vue": "2.6.14"}}"#.into(),
+        );
+        files.0.insert(
+            "jsconfig.json".into(),
+            r#"{"compilerOptions": {"strict": true}, "include": ["src/**/*"], "vueCompilerOptions": {"target": 3, "plugins": ["my-plugin"]}}"#.into(),
+        );
+        let project = crate::vue::detect(&files).unwrap();
+        assert_eq!((project.major, project.minor), (2, 6));
+        let state = ConfigState::load(&files);
+        let issue = analyze(&state, &project, &ConfigSettings::default())
+            .into_iter()
+            .find(|i| i.key() == "vue-compiler-options")
+            .expect("a wrong target should be reported");
+        assert!(matches!(
+            issue,
+            ConfigIssue::VueCompilerOptions { missing: false, .. }
+        ));
+
+        let patched = fix(&state, &project, &ConfigSettings::default()).unwrap();
+        assert_eq!(
+            jsonc::parse_object(&patched)
+                .unwrap()
+                .member("vueCompilerOptions")
+                .unwrap()
+                .value
+                .value,
+            json!({"target": 2, "experimentalCompatMode": 2, "plugins": ["my-plugin"]})
+        );
+    }
+
+    #[test]
+    fn vue_two_seven_drops_stale_experimental_compat_mode() {
+        let text = r#"{
+  // Vue CLI
+  "compilerOptions": {"strict": true},
+  "include": ["src/**/*"],
+  "vueCompilerOptions": {
+    "target": 2.7,
+    // only needed before 2.7
+    "experimentalCompatMode": 2,
+    "plugins": ["my-plugin"]
+  }
+}"#;
+        let mut files = MemoryFiles::default();
+        files.0.insert("jsconfig.json".into(), text.into());
+        let state = ConfigState::load(&files);
+        let settings = ConfigSettings::default();
+        assert!(
+            analyze(&state, &vue_project(), &settings)
+                .iter()
+                .any(|i| i.key() == "vue-compiler-options"),
+            "stale experimentalCompatMode must be reported on Vue 2.7"
+        );
+
+        for patched in [
+            fix(&state, &vue_project(), &settings).unwrap(),
+            fix_issue(&state, &vue_project(), &settings, "vue-compiler-options")
+                .unwrap()
+                .unwrap(),
+        ] {
+            assert!(patched.contains("// Vue CLI"));
+            assert!(patched.contains("// only needed before 2.7"));
+            assert_eq!(
+                jsonc::parse_object(&patched)
+                    .unwrap()
+                    .member("vueCompilerOptions")
+                    .unwrap()
+                    .value
+                    .value,
+                json!({"target": 2.7, "plugins": ["my-plugin"]})
+            );
+            let fixed = ConfigState {
+                text: patched.clone(),
+                exists: true,
+                parsed: jsonc::parse_object(&patched).ok(),
+                ..state.clone()
+            };
+            assert!(
+                analyze(&fixed, &vue_project(), &settings)
+                    .iter()
+                    .all(|i| i.key() != "vue-compiler-options"),
+                "{patched}"
+            );
+        }
+    }
+
+    #[test]
+    fn can_leave_vue_compiler_options_alone() {
+        let mut files = MemoryFiles::default();
+        files.0.insert(
+            "jsconfig.json".into(),
+            r#"{"compilerOptions": {"strict": true}, "include": ["src/**/*"]}"#.into(),
+        );
+        let state = ConfigState::load(&files);
+        let settings = ConfigSettings {
+            manage_vue_compiler_options: false,
+            ..ConfigSettings::default()
+        };
+        assert!(
+            !analyze(&state, &vue_project(), &settings)
+                .iter()
+                .any(|i| i.key() == "vue-compiler-options")
+        );
+        assert!(
+            !fix(&state, &vue_project(), &settings)
+                .unwrap()
+                .contains("vueCompilerOptions")
+        );
+    }
+
+    #[test]
     fn creates_jsconfig_when_missing() {
         let files = MemoryFiles::default();
         let state = ConfigState::load(&files);
         assert_eq!(state.name, "jsconfig.json");
         let patched = fix(&state, &vue_project(), &ConfigSettings::default()).unwrap();
+        assert_eq!(
+            jsonc::parse_object(&patched)
+                .unwrap()
+                .member("vueCompilerOptions")
+                .unwrap()
+                .value
+                .value,
+            json!({"target": 2.7})
+        );
         assert!(
             analyze(
                 &ConfigState {

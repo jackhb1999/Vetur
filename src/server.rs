@@ -38,8 +38,9 @@ pub enum VersionStatus {
     Unknown,
 }
 
-/// The default version line that supports Vue 2 in OpenIDEA.
-pub const DEFAULT_VUE2_VERSION: &str = "3.0.x";
+/// The default version line that supports Vue 2 in OpenIDEA (tests).
+#[cfg(test)]
+pub const DEFAULT_VUE2_VERSION: &str = crate::ide_settings::DEFAULT_VUE_LS_VERSION;
 
 /// Evaluates the project-local language server (or its declared dependency spec).
 pub fn evaluate(project: &VueProject, expected: &str) -> VersionStatus {
@@ -108,29 +109,40 @@ fn classify(name: &str, version: &str) -> VersionStatus {
     }
 }
 
-/// Human-readable guidance for pinning the IDE-managed Vue Language Server.
+/// Human-readable guidance for the managed Vue Language Server version.
+///
+/// The IDE installs `@vue/language-server` itself; `toolDownloads.vueLanguageServerVersion`
+/// accepts `latest`, `3.0.x` or an exact version (`3.0.8`), and an empty value auto-detects
+/// from the project (`3.0.x` for Vue 2, `latest` otherwise). Any other value is rejected by
+/// the settings field. Each release gets its own directory under
+/// `tools/vue-language-server-versions/<release>` with its paired TypeScript, so switching
+/// never touches a global npm install.
 pub fn pin_guide(expected: &str, chinese: bool) -> String {
     if chinese {
         format!(
-            "Vue 2 请使用 @vue/language-server {}（3.1+ 已移除 Vue 2 支持）。\
-             在 OpenIDEA 中打开 Settings › Language Servers › Vue Language Server version，\
-             填入 {}；若项目 node_modules 中存在新版 @vue/language-server，请一并降级。\
-             配置后重启语言服务器。",
-            expected, expected
+            "Vue 2 需要 @vue/language-server {expected}（3.1+ 已移除 Vue 2 支持）。\
+             在 OpenIDEA 打开 Settings › Languages & Frameworks › Language Servers，\
+             在 Vue Language Server 的 version 一栏填 {expected}（也可填具体版本如 3.0.8，或 latest）；\
+             留空即自动：Vue 2 项目用 3.0.x，Vue 3 项目用最新版。\
+             该版本会装到独立的 tools/vue-language-server-versions/<版本> 目录并自带配套 TypeScript，\
+             不会改动全局 npm 安装。改完重启语言服务器。"
         )
     } else {
         format!(
-            "Vue 2 needs @vue/language-server {} (3.1+ dropped Vue 2 support). \
-             In OpenIDEA set Settings › Language Servers › Vue Language Server version to {}, \
-             and downgrade any project-local @vue/language-server. Restart the language server afterwards.",
-            expected, expected
+            "Vue 2 needs @vue/language-server {expected} (3.1+ dropped Vue 2 support). \
+             In OpenIDEA open Settings › Languages & Frameworks › Language Servers and set the \
+             Vue Language Server version to {expected} (an exact version such as 3.0.8, or latest, \
+             also works); leaving it empty auto-detects — 3.0.x for a Vue 2 project, the latest \
+             release otherwise. The IDE installs that release into its own \
+             tools/vue-language-server-versions/<version> directory with its paired TypeScript, \
+             so a global npm install is never touched. Restart the language server afterwards."
         )
     }
 }
 
-/// The exact IDE setting key and value to copy to the clipboard.
+/// The ready-to-paste `.openidea/settings.toml` snippet for a Vue 2 project.
 pub fn pin_setting(expected: &str) -> String {
-    format!(r#"{{"toolDownloads": {{"vueLanguageServerVersion": "{expected}"}}}}"#)
+    crate::ide_settings::snippet(expected, None)
 }
 
 #[cfg(test)]
@@ -202,9 +214,10 @@ mod tests {
     }
 
     #[test]
-    fn pin_setting_is_valid_json() {
-        let text = pin_setting("3.0.x");
-        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["toolDownloads"]["vueLanguageServerVersion"], "3.0.x");
+    fn pin_setting_contains_vue_two_toml_sections() {
+        let text = pin_setting("3.0.11");
+        assert!(text.contains("[toolDownloads]\nvueLanguageServerVersion = \"3.0.11\""));
+        assert!(text.contains("[languageServers.vtsls]\nenabled = true"));
+        assert!(text.contains("[languageServers.vue-language-server]\nenabled = true"));
     }
 }

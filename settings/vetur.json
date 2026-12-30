@@ -21,6 +21,13 @@
       "default": true,
       "group": "jsconfig.json"
     },
+    "manageVueCompilerOptions": {
+      "type": "boolean",
+      "title": "Manage vueCompilerOptions",
+      "description": "Keep vueCompilerOptions in sync with the Vue version from package.json: {\"target\": 2.7} for Vue 2.7, {\"target\": 2, \"experimentalCompatMode\": 2} for older Vue 2 releases. Without it @vue/language-tools parses the project as Vue 3 and template types break.",
+      "default": true,
+      "group": "jsconfig.json"
+    },
     "checkServerVersion": {
       "type": "boolean",
       "title": "Check Vue Language Server version",
@@ -31,8 +38,22 @@
     "expectedVueLanguageServerVersion": {
       "type": "string",
       "title": "Expected Vue Language Server version",
-      "description": "Version line suitable for Vue 2 projects. In OpenIDEA set Settings › Language Servers › Vue Language Server version (toolDownloads.vueLanguageServerVersion) to 3.0.x; 3.1+ dropped Vue 2 support.",
-      "default": "3.0.x",
+      "description": "Version suitable for Vue 2 projects (3.0.x or exact 3.0.N). The plugin writes [toolDownloads] vueLanguageServerVersion into .openidea/settings.toml and asks the IDE to download this release; 3.1+ dropped Vue 2 support.",
+      "default": "3.0.11",
+      "group": "Vue Language Server"
+    },
+    "vueLanguageServerLocalDataDir": {
+      "type": "string",
+      "title": "OpenIDEA local data directory",
+      "description": "Override for OpenIDEA's local application data root (OPENIDEA_LOCAL_DATA_DIR / openidea.properties), used to compute the default managed executable path. Supports ~, %LOCALAPPDATA%, $HOME and $XDG_DATA_HOME. Leave empty to infer from the project root and OS conventions.",
+      "default": "",
+      "group": "Vue Language Server"
+    },
+    "vueLanguageServerExecutablePath": {
+      "type": "string",
+      "title": "Vue Language Server executable path override",
+      "description": "Explicit path for [tools.vue-language-server] path in .openidea/settings.toml. Leave empty for automatic resolution by OpenIDEA (recommended); the plugin's Set Executable Path command can pick a cross-platform default or a custom file.",
+      "default": "",
       "group": "Vue Language Server"
     }
   }

@@ -2,7 +2,7 @@
 
 use crate::jsonc;
 use crate::server::ServerPackage;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// Reads root-relative files from the open project (implemented with the host API).
 pub trait ProjectFiles {
@@ -23,14 +23,27 @@ pub struct VueProject {
     pub local_ts_plugin: Option<String>,
 }
 
+impl VueProject {
+    /// The `vueCompilerOptions` block `@vue/language-tools` needs for this Vue 2 version.
+    ///
+    /// Vue 2.7 ships its own type definitions and only needs `target: 2.7`; older
+    /// Vue 2 releases need `target: 2` plus `experimentalCompatMode: 2` for the
+    /// composition API shim.
+    pub fn vue_compiler_options(&self) -> Value {
+        if self.minor >= 7 {
+            json!({"target": 2.7})
+        } else {
+            json!({"target": 2, "experimentalCompatMode": 2})
+        }
+    }
+}
+
 /// Detects whether `files` describes a Vue 2 project; returns `None` otherwise.
 pub fn detect(files: &dyn ProjectFiles) -> Option<VueProject> {
     let manifest = parse_json(files.read("package.json")?)?;
     let spec = dependency(&manifest, "vue")?;
     let installed = installed_version(files, "vue");
-    let effective = installed
-        .clone()
-        .or_else(|| exact_version(&spec).map(str::to_owned));
+    let effective = installed.or_else(|| inferred_version(&spec));
     let (major, minor) = match effective.as_deref().and_then(parse_major_minor) {
         Some(pair) => pair,
         None if is_vue_two_range(&spec) => (2, 7),
@@ -116,16 +129,31 @@ pub fn parse_major_minor(version: &str) -> Option<(u32, u32)> {
     Some((major, minor))
 }
 
-/// An exact `x.y.z` npm version (used to infer the version from a spec).
-fn exact_version(spec: &str) -> Option<&str> {
-    let core = spec.trim().trim_start_matches(['=', 'v']);
-    let digits = core.split(['-', '+']).next().unwrap_or(core);
-    let parts: Vec<&str> = digits.split('.').collect();
-    (parts.len() == 3
-        && parts
-            .iter()
-            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
-    .then_some(core)
+/// Infers a Vue version from an npm range in `package.json` when `node_modules`
+/// is not installed: `^2.6.14` / `~2.6.0` / `>=2.6.0 <3` / `2.6.x` → `2.6`,
+/// which decides whether `vueCompilerOptions` needs `experimentalCompatMode`.
+/// Ranges without a minor (`2`, `2.x`, `2 || 3`) return `None` so detection can
+/// fall back to the 2.7 default (the line Volar 3.0.x serves).
+fn inferred_version(spec: &str) -> Option<String> {
+    let spec = spec.trim();
+    let spec = spec.strip_prefix("npm:vue@").unwrap_or(spec);
+    let spec = spec.strip_prefix("workspace:").unwrap_or(spec);
+    let first = spec.split("||").next()?.trim();
+    let first = first
+        .trim_start_matches(['>', '<', '=', '^', '~', 'v', ' '])
+        .split([' ', '<', '>', '|', '-', '+'])
+        .next()?;
+    let mut parts = first.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next()?;
+    if major != 2 {
+        return None;
+    }
+    let minor_digits = minor
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect::<String>();
+    (!minor_digits.is_empty()).then(|| format!("2.{minor_digits}"))
 }
 
 /// Whether an npm version range only resolves to Vue 2 (2.7 is what Volar serves).
@@ -281,6 +309,67 @@ mod tests {
             project.local_server.as_ref().unwrap().name,
             "@vue/language-server"
         );
+    }
+
+    #[test]
+    fn chooses_vue_compiler_options_by_vue_version() {
+        let seven = {
+            let mut files = MemoryFiles::default();
+            files.insert("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+            detect(&files).unwrap()
+        };
+        assert_eq!(
+            seven.vue_compiler_options(),
+            json!({"target": 2.7}),
+            "Vue 2.7 only needs target: 2.7"
+        );
+
+        let six = {
+            let mut files = MemoryFiles::default();
+            files.insert("package.json", r#"{"dependencies": {"vue": "2.6.14"}}"#);
+            detect(&files).unwrap()
+        };
+        assert_eq!(six.minor, 6, "expected a Vue 2.6 project");
+        assert_eq!(
+            six.vue_compiler_options(),
+            json!({"target": 2, "experimentalCompatMode": 2}),
+            "older Vue 2 needs target: 2 and experimentalCompatMode: 2"
+        );
+
+        // Real projects normally use ranges, not pinned versions.
+        for spec in [
+            "^2.6.14",
+            "~2.6.0",
+            ">=2.6.0 <3",
+            "2.6.x",
+            "2.6 - 2.7",
+            "npm:vue@^2.6.14",
+        ] {
+            let mut files = MemoryFiles::default();
+            files.insert(
+                "package.json",
+                &format!(r#"{{"dependencies": {{"vue": "{spec}"}}}}"#),
+            );
+            let project = detect(&files).unwrap_or_else(|| panic!("{spec}"));
+            assert_eq!(project.minor, 6, "{spec}");
+            assert_eq!(
+                project.vue_compiler_options(),
+                json!({"target": 2, "experimentalCompatMode": 2}),
+                "{spec}"
+            );
+        }
+        for spec in ["^2.7.16", "~2.7.0", ">=2.7.0 <3", "2.7.x"] {
+            let mut files = MemoryFiles::default();
+            files.insert(
+                "package.json",
+                &format!(r#"{{"dependencies": {{"vue": "{spec}"}}}}"#),
+            );
+            assert_eq!(
+                detect(&files).unwrap().vue_compiler_options(),
+                json!({"target": 2.7}),
+                "{spec}"
+            );
+        }
     }
 
     #[test]

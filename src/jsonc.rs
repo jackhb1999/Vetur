@@ -349,6 +349,85 @@ pub fn patch_object(src: &str, section: Option<&str>, entries: &[Entry]) -> Resu
     apply_edits(src, edits)
 }
 
+/// Removes named members from `section` (or the root object when `None`),
+/// preserving all other members, comments and formatting.
+pub fn remove_members(src: &str, section: Option<&str>, keys: &[&str]) -> Result<String, String> {
+    if keys.is_empty() {
+        return Ok(src.to_owned());
+    }
+    let root = parse_object(src)?;
+    let object = match section {
+        None => root.object.as_ref().unwrap(),
+        Some(name) => match root.member(name) {
+            Some(member) => member
+                .value
+                .object
+                .as_ref()
+                .ok_or_else(|| format!("`{name}` is not an object"))?,
+            None => return Ok(src.to_owned()),
+        },
+    };
+    let mut edits = Vec::new();
+    for (index, member) in object.members.iter().enumerate() {
+        if !keys.contains(&member.key.as_str()) {
+            continue;
+        }
+        let after = skip_trivia(src, member.value.span.1);
+        if src[after..].starts_with(',') {
+            edits.push(Edit {
+                start: member.key_span.0,
+                end: after + 1,
+                text: String::new(),
+            });
+        } else if index > 0 {
+            let before = skip_trivia_backwards(src, object.members[index - 1].value.span.1);
+            if src[before..].starts_with(',') {
+                edits.push(Edit {
+                    start: before,
+                    end: member.value.span.1,
+                    text: String::new(),
+                });
+            }
+        } else if object.members.len() == 1 {
+            edits.push(Edit {
+                start: object.open + 1,
+                end: object.close,
+                text: String::new(),
+            });
+        }
+    }
+    apply_edits(src, edits)
+}
+
+/// Skips whitespace and `//` / `/* */` comments starting at `pos`.
+fn skip_trivia(src: &str, mut pos: usize) -> usize {
+    loop {
+        let rest = &src[pos..];
+        let trimmed = rest.trim_start_matches(|c: char| c.is_whitespace());
+        let next = src.len() - trimmed.len();
+        if next != pos {
+            pos = next;
+            continue;
+        }
+        if trimmed.starts_with("//") {
+            pos += trimmed.find('\n').unwrap_or(trimmed.len());
+            continue;
+        }
+        if trimmed.starts_with("/*") {
+            pos += trimmed.find("*/").map_or(trimmed.len(), |i| i + 2);
+            continue;
+        }
+        return pos;
+    }
+}
+
+fn skip_trivia_backwards(src: &str, mut pos: usize) -> usize {
+    while pos > 0 && src.as_bytes()[pos - 1].is_ascii_whitespace() {
+        pos -= 1;
+    }
+    pos
+}
+
 #[derive(Clone, Debug)]
 struct Edit {
     start: usize,
@@ -573,6 +652,42 @@ mod tests {
                 .value
                 .value,
             json!(true)
+        );
+    }
+
+    #[test]
+    fn removes_members_while_keeping_comments_and_other_keys() {
+        let src = "{\n  \"vueCompilerOptions\": {\n    \"target\": 2.7,\n    // compat is only for < 2.7\n    \"experimentalCompatMode\": 2,\n  }\n}";
+        let out =
+            remove_members(src, Some("vueCompilerOptions"), &["experimentalCompatMode"]).unwrap();
+        assert!(out.contains("// compat is only for < 2.7"));
+        let root = parse_object(&out).unwrap();
+        let options = &root.member("vueCompilerOptions").unwrap().value;
+        assert_eq!(options.member("target").unwrap().value.value, json!(2.7));
+        assert!(options.member("experimentalCompatMode").is_none());
+    }
+
+    #[test]
+    fn removes_last_member_without_trailing_comma() {
+        let src = r#"{"vueCompilerOptions": {"target": 2.7, "experimentalCompatMode": 2}}"#;
+        let out =
+            remove_members(src, Some("vueCompilerOptions"), &["experimentalCompatMode"]).unwrap();
+        let root = parse_object(&out).unwrap();
+        let options = &root.member("vueCompilerOptions").unwrap().value;
+        assert_eq!(options.member("target").unwrap().value.value, json!(2.7));
+        assert!(options.member("experimentalCompatMode").is_none());
+    }
+
+    #[test]
+    fn removes_only_member_leaving_empty_object() {
+        let src =
+            r#"{"vueCompilerOptions": {"experimentalCompatMode": 2}, "include": ["src/**/*"]}"#;
+        let out =
+            remove_members(src, Some("vueCompilerOptions"), &["experimentalCompatMode"]).unwrap();
+        let root = parse_object(&out).unwrap();
+        assert_eq!(
+            root.member("vueCompilerOptions").unwrap().value.value,
+            json!({})
         );
     }
 

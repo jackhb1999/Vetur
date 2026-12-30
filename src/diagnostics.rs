@@ -1,10 +1,11 @@
 //! Combines Vue 2 configuration and language-server version diagnostics.
 
 use crate::config::{self, ConfigIssue, ConfigSettings, ConfigState};
+use crate::ide_settings::{self, IdeIssue};
 use crate::server::{self, VersionStatus};
 use crate::vue::ProjectFiles;
 
-/// Severity shown in the Vetur view and notifications.
+/// Severity shown in the Vue2 view and notifications.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
     Error,
@@ -16,21 +17,13 @@ pub enum Severity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     FixJsconfig,
+    FixSettings,
     FixVersion,
     OpenSettings,
+    CopySnippet,
 }
 
-impl Action {
-    pub fn command(self) -> &'static str {
-        match self {
-            Self::FixJsconfig => "fix-jsconfig",
-            Self::FixVersion => "fix-version",
-            Self::OpenSettings => "open-settings",
-        }
-    }
-}
-
-/// One finding for the Vetur side bar.
+/// One finding for the Vue2 side bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub key: String,
@@ -53,6 +46,21 @@ pub fn diagnose(
     let mut out = Vec::new();
     for issue in config::analyze(&state, &project, config_settings) {
         out.push(from_config_issue(&state, &issue, chinese));
+    }
+    let ide_text = files.read(ide_settings::SETTINGS_PATH).unwrap_or_default();
+    for issue in ide_settings::analyze(&ide_text, expected_version) {
+        let (title, detail) = issue.describe(chinese);
+        out.push(Diagnostic {
+            key: issue.key().into(),
+            severity: if issue.is_error() {
+                Severity::Error
+            } else {
+                Severity::Warning
+            },
+            title,
+            detail,
+            action: Some(from_ide_issue(&issue)),
+        });
     }
     if check_version {
         match server::evaluate(&project, expected_version) {
@@ -131,15 +139,13 @@ pub fn diagnose(
     Some(out)
 }
 
-fn from_config_issue(state: &ConfigState, issue: &ConfigIssue, chinese: bool) -> Diagnostic {
-    let action = if issue.fixable() {
-        Some(Action::FixJsconfig)
-    } else if matches!(issue, ConfigIssue::Extends(_)) {
-        Some(Action::OpenSettings)
-    } else {
-        None
-    };
-    let (severity, title, detail) = match issue {
+/// The severity, title and detail of a config issue; the view and the editor share it.
+pub fn describe(
+    state: &ConfigState,
+    issue: &ConfigIssue,
+    chinese: bool,
+) -> (Severity, String, String) {
+    match issue {
         ConfigIssue::Missing => (
             Severity::Warning,
             if chinese {
@@ -240,6 +246,53 @@ fn from_config_issue(state: &ConfigState, issue: &ConfigIssue, chinese: bool) ->
                 format!("{}: {expected} (current: {actual}). {}", state.name, detail),
             )
         }
+        ConfigIssue::VueCompilerOptions {
+            expected,
+            actual,
+            missing,
+        } => {
+            let target = expected
+                .get("target")
+                .map_or_else(|| "2.7".to_owned(), ToString::to_string);
+            let expected_text = if expected.get("experimentalCompatMode").is_some() {
+                format!("target {target} + experimentalCompatMode 2")
+            } else {
+                format!("target {target}")
+            };
+            (
+                if *missing {
+                    Severity::Warning
+                } else {
+                    Severity::Error
+                },
+                if *missing {
+                    if chinese {
+                        "缺少 vueCompilerOptions.target".to_owned()
+                    } else {
+                        "Missing vueCompilerOptions.target".to_owned()
+                    }
+                } else if chinese {
+                    "vueCompilerOptions.target 与 Vue 2 版本不匹配".to_owned()
+                } else {
+                    "vueCompilerOptions.target does not match the Vue 2 version".to_owned()
+                },
+                if chinese {
+                    format!(
+                        "Vue 2.7 需要在 jsconfig.json / tsconfig.json 顶层声明 \"vueCompilerOptions\": {{\"target\": 2.7}}；\
+                         Vue 2.6 及更旧版本需要 {{\"target\": 2, \"experimentalCompatMode\": 2}}。\
+                         缺失或写成 target: 3 时 @vue/language-tools 会按 Vue 3 解析，模板类型检查与跳转随之失效。\
+                         期望 {expected_text}，当前 {actual}。"
+                    )
+                } else {
+                    format!(
+                        "Vue 2.7 needs a top-level \"vueCompilerOptions\": {{\"target\": 2.7}}; \
+                         Vue 2.6 and older need {{\"target\": 2, \"experimentalCompatMode\": 2}}. \
+                         Missing (or target: 3) makes @vue/language-tools parse the project as Vue 3, \
+                         breaking template type-checking and navigation. Expected {expected_text}, found {actual}."
+                    )
+                },
+            )
+        }
         ConfigIssue::Alias => (
             Severity::Warning,
             if chinese {
@@ -254,13 +307,31 @@ fn from_config_issue(state: &ConfigState, issue: &ConfigIssue, chinese: bool) ->
                 "vtsls resolves @/ imports through compilerOptions.paths; map @/* to src/*.".into()
             },
         ),
+    }
+}
+
+fn from_config_issue(state: &ConfigState, issue: &ConfigIssue, chinese: bool) -> Diagnostic {
+    let action = if issue.fixable() {
+        Some(Action::FixJsconfig)
+    } else if matches!(issue, ConfigIssue::Extends(_)) {
+        Some(Action::OpenSettings)
+    } else {
+        None
     };
+    let (severity, title, detail) = describe(state, issue, chinese);
     Diagnostic {
         key: issue.key().into(),
         severity,
         title,
         detail,
         action,
+    }
+}
+
+fn from_ide_issue(issue: &IdeIssue) -> Action {
+    match issue {
+        IdeIssue::ToolPath { actual: None, .. } => Action::CopySnippet,
+        _ => Action::FixSettings,
     }
 }
 
@@ -348,7 +419,7 @@ mod tests {
     }
 
     #[test]
-    fn healthy_vue_two_project_has_no_errors() {
+    fn reports_vue_compiler_options_target_problems() {
         let mut files = MemoryFiles::default();
         files.0.insert(
             "package.json".into(),
@@ -358,9 +429,59 @@ mod tests {
             "jsconfig.json".into(),
             r#"{"compilerOptions": {"strictFunctionTypes": true}, "include": ["src/**/*"]}"#.into(),
         );
+        let found = diagnose(
+            &files,
+            &ConfigSettings::default(),
+            server::DEFAULT_VUE2_VERSION,
+            false,
+            false,
+        )
+        .unwrap();
+        let missing = found
+            .iter()
+            .find(|d| d.key == "vue-compiler-options")
+            .expect("missing vueCompilerOptions should be reported");
+        assert_eq!(missing.severity, Severity::Warning);
+        assert_eq!(missing.action, Some(Action::FixJsconfig));
+
+        files.0.insert(
+            "jsconfig.json".into(),
+            r#"{"compilerOptions": {"strictFunctionTypes": true}, "include": ["src/**/*"], "vueCompilerOptions": {"target": 3}}"#.into(),
+        );
+        let found = diagnose(
+            &files,
+            &ConfigSettings::default(),
+            server::DEFAULT_VUE2_VERSION,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(
+            found.iter().any(|d| d.key == "vue-compiler-options"
+                && d.severity == Severity::Error
+                && d.detail.contains("target 2.7")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn healthy_vue_two_project_has_no_errors() {
+        let mut files = MemoryFiles::default();
+        files.0.insert(
+            "package.json".into(),
+            r#"{"dependencies":{"vue":"^2.7.16"}}"#.into(),
+        );
+        files.0.insert(
+            "jsconfig.json".into(),
+            r#"{"compilerOptions": {"strictFunctionTypes": true}, "include": ["src/**/*"], "vueCompilerOptions": {"target": 2.7}}"#.into(),
+        );
         files.0.insert(
             "node_modules/@vue/language-server/package.json".into(),
             r#"{"version":"3.0.8"}"#.into(),
+        );
+        files.0.insert(
+            ide_settings::SETTINGS_PATH.into(),
+            ide_settings::snippet(server::DEFAULT_VUE2_VERSION, None),
         );
         let found = diagnose(
             &files,
@@ -371,5 +492,37 @@ mod tests {
         )
         .unwrap();
         assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn reports_missing_ide_settings() {
+        let mut files = MemoryFiles::default();
+        files.0.insert(
+            "package.json".into(),
+            r#"{"dependencies":{"vue":"^2.7.16"}}"#.into(),
+        );
+        files.0.insert(
+            "jsconfig.json".into(),
+            r#"{"compilerOptions": {"strictFunctionTypes": true}, "include": ["src/**/*"], "vueCompilerOptions": {"target": 2.7}}"#.into(),
+        );
+        let found = diagnose(
+            &files,
+            &ConfigSettings::default(),
+            server::DEFAULT_VUE2_VERSION,
+            false,
+            false,
+        )
+        .unwrap();
+        for key in [
+            "settings-vue-version",
+            "settings-vtsls",
+            "settings-vue-server",
+        ] {
+            assert!(
+                found.iter().any(|d| d.key == key),
+                "missing {key}: {found:?}"
+            );
+        }
+        assert!(found.iter().all(|d| d.action == Some(Action::FixSettings)));
     }
 }

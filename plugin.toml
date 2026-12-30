@@ -1,5 +1,5 @@
 id = "jackhb1999.vetur"
-name = "Vetur"
+name = "Vue2"
 version = "0.0.1"
 description = """
 ### 中文
@@ -8,27 +8,46 @@ OpenIDEA 的 Vue 2 配置适配插件。
 语法高亮、补全、跳转等能力由 OpenIDEA 中语言服务器的 `vtsls` + `vue-language-server`
 （hybrid 模式）提供；本插件只负责把它们适配到 Vue 2 项目：
 
+- 根据 `package.json` 中的 vue 版本补全 `vueCompilerOptions`：Vue 2.7 为
+  `{"target": 2.7}`，2.6 及更旧为 `{"target": 2, "experimentalCompatMode": 2}`。
 - 识别 Vue 2 项目，检查 `jsconfig.json` / `tsconfig.json` 中影响 vtsls 解析与跳转的
   配置项（`strictFunctionTypes`、`allowJs`、`@/*` 路径别名、`moduleResolution`、
   `include`、`experimentalDecorators`）。
+- 检查项目 `.openidea/settings.toml` 中的 `[toolDownloads]` `vueLanguageServerVersion`、
+  `[languageServers.vtsls] enabled`、`[languageServers.vue-language-server] enabled`
+  与 `[tools.vue-language-server] path`，缺失或版本不兼容时给出可一键补充的 TOML 片段。
+- 侧边栏展示当前值 → 期望值对照，点击单条诊断即可单独修复，工具栏支持一键修复全部。
+- 一键调用 OpenIDEA 安装器下载对应版本（默认 `3.0.11`），运行文件位于应用本地数据目录
+  `tools/vue-language-server-versions/<版本>/node_modules/.bin/vue-language-server[.cmd]`；
+  支持 Windows / macOS / Linux 路径推断、自定义数据目录与运行文件路径设置。
 - 按需或自动修复配置，保留注释与尾随逗号，并生成 `.vetur.bak` 备份。
-- 检测 `@vue/language-server` 版本：3.1+ 已不支持 Vue 2，提示将 IDE 管理的
-  Vue Language Server 固定为 `3.0.x`。
+- 检测 `@vue/language-server` 版本：3.1+ 已不支持 Vue 2，推荐固定在 `3.0.11`（3.0.x）。
 
 ### English
 Vue 2 configuration adapter for OpenIDEA.
 
 Syntax highlighting, completion and go-to-definition are provided by OpenIDEA's
-`vtsls` + `vue-language-server` (hybrid mode). Vetur only adapts their project
+`vtsls` + `vue-language-server` (hybrid mode). Vue2 only adapts their project
 configuration for Vue 2:
 
+- Adds the `vueCompilerOptions` block for the project's Vue version: `{"target": 2.7}`
+  for Vue 2.7, `{"target": 2, "experimentalCompatMode": 2}` for older Vue 2 releases.
 - Detects Vue 2 projects and checks `jsconfig.json` / `tsconfig.json` for the options
   vtsls needs (`strictFunctionTypes`, `allowJs`, `@/*` paths, `moduleResolution`,
   `include`, `experimentalDecorators`).
+- Checks the project's `.openidea/settings.toml` for `[toolDownloads] vueLanguageServerVersion`,
+  `[languageServers.vtsls] enabled`, `[languageServers.vue-language-server] enabled` and
+  `[tools.vue-language-server] path`, with a one-click TOML patch when anything is missing.
+- Shows current vs expected values in the Vue2 view; activate one issue to fix just that
+  setting, or use Fix All from the toolbar.
+- Downloads the matching server release through OpenIDEA's installer (default `3.0.11`),
+  with the runtime under `<IDE local data>/tools/vue-language-server-versions/<version>/
+  node_modules/.bin/vue-language-server[.cmd]`; Windows / macOS / Linux path inference,
+  custom local data dirs and custom executable paths are supported.
 - Patches the config safely (preserves comments and trailing commas, keeps a
   `.vetur.bak` backup) on demand or automatically.
 - Warns when `@vue/language-server` is newer than 3.0.x (3.1+ dropped Vue 2)
-  and shows how to pin the IDE-managed server to `3.0.x`.
+  and recommends pinning the IDE-managed server to `3.0.11` (3.0.x).
 
 
 """
@@ -41,10 +60,12 @@ change-notes = """
 - 首个 Vue 2 配置适配版本。
 - 诊断并修复 `jsconfig.json` / `tsconfig.json`，让 vtsls 与 Vue 2 模板跳转正常生效。
 - 检测不支持 Vue 2 的 Vue Language Server 版本（3.1+），并引导固定到 3.0.x。
+- 支持下载对应版本运行文件与跨平台路径设置（Windows / macOS / Linux）。
 ### English
 - First release of the Vue 2 configuration adapter.
 - Diagnoses and fixes `jsconfig.json` / `tsconfig.json` for vtsls + Vue 2 template navigation.
 - Detects unsupported Vue Language Server versions (3.1+) and guides pinning to 3.0.x.
+- Downloads the matching release and configures cross-platform runtime paths (Windows / macOS / Linux).
 
 
 """
@@ -61,53 +82,115 @@ activation = [
 ]
 
 [capabilities]
-required = ["project.read", "project.write", "events"]
-optional = ["clipboard"]
+# Reading the project is all the diagnosis needs; writing is asked for only when a fix runs.
+required = ["project.read", "events"]
+optional = ["project.write", "clipboard", "ide.commands"]
 
 [capabilities.reasons]
 "project.read" = "Reads package.json, jsconfig.json / tsconfig.json and installed language-server versions to diagnose the Vue 2 setup."
-"project.write" = "Patches jsconfig.json / tsconfig.json (with a .vetur.bak backup) only when you run a fix or enable auto-fix."
+"project.write" = "Writes jsconfig.json / tsconfig.json and .openidea/settings.toml (with a .vetur.bak backup) only when you accept a quick fix, run a fix command, or enable auto-fix."
 "events" = "Refreshes the Vue 2 configuration diagnosis when project files are saved or changed."
 "clipboard" = "Copies the recommended Vue Language Server version setting to the clipboard."
+"ide.commands" = "Only when you click Download Vue Language Server: runs the IDE's own tools.install action for vue-language-server so it fetches the pinned 3.0.x release."
+
+# Findings on the offending line of jsconfig/tsconfig and .openidea/settings.toml.
+[[contributes.providers]]
+kinds = ["diagnostics"]
+languages = ["json", "jsonc", "toml"]
+
+# Quick fixes at the caret in the same files.
+[[contributes.providers]]
+kinds = ["code-actions"]
+languages = ["json", "jsonc", "toml"]
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "fix-all"
+when = "workspaceContains:package.json"
+
+[[contributes.menus]]
+menu = "projectView.context"
+command = "fix-all"
+when = "workspaceContains:package.json"
 
 [[contributes.views]]
 id = "vetur"
-title = "Vetur"
+title = "Vue2"
 icon = "icon.svg"
 location = "right"
 
 [[contributes.commands]]
 id = "diagnose"
-title = "Vetur: Diagnose Vue 2 Setup"
-category = "Vetur"
+title = "Vue2: Diagnose Vue 2 Setup"
+category = "Vue2"
 
 [[contributes.commands]]
 id = "fix-jsconfig"
-title = "Vetur: Fix jsconfig.json for Vue 2"
-category = "Vetur"
+title = "Vue2: Fix jsconfig.json for Vue 2"
+category = "Vue2"
+
+[[contributes.commands]]
+id = "fix-settings"
+title = "Vue2: Fix .openidea/settings.toml"
+category = "Vue2"
+
+[[contributes.commands]]
+id = "fix-all"
+title = "Vue2: Fix Everything"
+category = "Vue2"
+
+[[contributes.commands]]
+id = "fix-issue"
+title = "Vue2: Fix Selected Issue"
+category = "Vue2"
+
+[[contributes.commands]]
+id = "copy-settings-snippet"
+title = "Vue2: Copy settings.toml Snippet"
+category = "Vue2"
+
+[[contributes.commands]]
+id = "open-settings-file"
+title = "Vue2: Open .openidea/settings.toml"
+category = "Vue2"
 
 [[contributes.commands]]
 id = "fix-version"
-title = "Vetur: Pin Vue Language Server to 3.0.x"
-category = "Vetur"
+title = "Vue2: Pin Vue Language Server to 3.0.11"
+category = "Vue2"
+
+[[contributes.commands]]
+id = "download-vue-language-server"
+title = "Vue2: Download Vue Language Server"
+category = "Vue2"
+
+[[contributes.commands]]
+id = "set-vue-language-server-path"
+title = "Vue2: Set Vue Language Server Executable Path"
+category = "Vue2"
+
+[[contributes.commands]]
+id = "open-permissions"
+title = "Vue2: Grant Optional Permissions"
+category = "Vue2"
 
 [[contributes.commands]]
 id = "open-view"
-title = "Vetur: Open"
-category = "Vetur"
+title = "Vue2: Open"
+category = "Vue2"
 
 [[contributes.commands]]
 id = "open-settings"
-title = "Vetur: Open Settings"
-category = "Vetur"
+title = "Vue2: Open Settings"
+category = "Vue2"
 
 [[contributes.commands]]
 id = "open-config"
-title = "Vetur: Open Project Config"
-category = "Vetur"
+title = "Vue2: Open Project Config"
+category = "Vue2"
 
 [contributes.settings]
-title = "Vetur"
+title = "Vue2"
 
 [[contributes.settings.pages]]
 id = "vue2"

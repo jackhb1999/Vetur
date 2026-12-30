@@ -1,8 +1,16 @@
 {
-  "Vetur: Diagnose Vue 2 Setup": "Vetur: 诊断 Vue 2 配置",
-  "Vetur: Fix jsconfig.json for Vue 2": "Vetur: 修复 Vue 2 的 jsconfig.json",
-  "Vetur: Pin Vue Language Server to 3.0.x": "Vetur: 将 Vue Language Server 固定为 3.0.x",
-  "Vetur: Open": "Vetur: 打开",
-  "Vetur: Open Settings": "Vetur: 打开设置",
+  "Vue2: Diagnose Vue 2 Setup": "Vue2: 诊断 Vue 2 配置",
+  "Vue2: Fix jsconfig.json for Vue 2": "Vue2: 修复 Vue 2 的 jsconfig.json",
+  "Vue2: Fix .openidea/settings.toml": "Vue2: 修复 .openidea/settings.toml",
+  "Vue2: Fix Everything": "Vue2: 一键修复全部配置",
+  "Vue2: Fix Selected Issue": "Vue2: 修复所选问题",
+  "Vue2: Copy settings.toml Snippet": "Vue2: 复制 settings.toml 推荐片段",
+  "Vue2: Open .openidea/settings.toml": "Vue2: 打开 .openidea/settings.toml",
+  "Vue2: Pin Vue Language Server to 3.0.11": "Vue2: 将 Vue Language Server 固定为 3.0.11",
+  "Vue2: Download Vue Language Server": "Vue2: 下载对应版本 Vue Language Server",
+  "Vue2: Set Vue Language Server Executable Path": "Vue2: 设置 Vue Language Server 运行文件路径",
+  "Vue2: Grant Optional Permissions": "Vue2: 授予可选权限",
+  "Vue2: Open": "Vue2: 打开",
+  "Vue2: Open Settings": "Vue2: 打开设置",
   "Vue 2 Adaptation": "Vue 2 适配"
 }
