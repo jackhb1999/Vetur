@@ -682,7 +682,7 @@ mod tests {
     }
 
     #[test]
-    fn older_vue_two_needs_experimental_compat_mode_and_keeps_other_keys() {
+    fn older_vue_two_needs_target_two_and_keeps_other_keys() {
         let mut files = MemoryFiles::default();
         files.0.insert(
             "package.json".into(),
@@ -712,7 +712,38 @@ mod tests {
                 .unwrap()
                 .value
                 .value,
-            json!({"target": 2, "experimentalCompatMode": 2, "plugins": ["my-plugin"]})
+            json!({"target": 2, "plugins": ["my-plugin"]}),
+            "experimentalCompatMode is not added"
+        );
+    }
+
+    #[test]
+    fn experimental_compat_mode_is_optional_for_older_vue_two() {
+        let mut files = MemoryFiles::default();
+        files.0.insert(
+            "package.json".into(),
+            r#"{"dependencies": {"vue": "2.6.14"}}"#.into(),
+        );
+        files.0.insert(
+            "jsconfig.json".into(),
+            r#"{"compilerOptions": {"strict": true}, "include": ["src/**/*"], "vueCompilerOptions": {"target": 2}}"#.into(),
+        );
+        let project = crate::vue::detect(&files).unwrap();
+        let state = ConfigState::load(&files);
+        assert!(
+            analyze(&state, &project, &ConfigSettings::default()).is_empty(),
+            "target: 2 alone is enough on Vue 2.6"
+        );
+
+        // An existing experimentalCompatMode stays valid and is kept.
+        files.0.insert(
+            "jsconfig.json".into(),
+            r#"{"compilerOptions": {"strict": true}, "include": ["src/**/*"], "vueCompilerOptions": {"target": 2, "experimentalCompatMode": 2}}"#.into(),
+        );
+        let state = ConfigState::load(&files);
+        assert!(
+            analyze(&state, &project, &ConfigSettings::default()).is_empty(),
+            "an existing experimentalCompatMode stays valid"
         );
     }
 

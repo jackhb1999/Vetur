@@ -1,6 +1,6 @@
 id = "jackhb1999.vetur"
 name = "Vue2"
-version = "0.0.3"
+version = "0.0.4"
 description = """
 ### 中文
 OpenIDEA 的 Vue 2 配置适配插件。
@@ -9,19 +9,19 @@ OpenIDEA 的 Vue 2 配置适配插件。
 （hybrid 模式）提供；本插件只负责把它们适配到 Vue 2 项目：
 
 - 根据 `package.json` 中的 vue 版本补全 `vueCompilerOptions`：Vue 2.7 为
-  `{"target": 2.7}`，2.6 及更旧为 `{"target": 2, "experimentalCompatMode": 2}`。
+  `{"target": 2.7}`，2.6 及更旧为 `{"target": 2}`（`experimentalCompatMode` 可选）。
 - 识别 Vue 2 项目，检查 `jsconfig.json` / `tsconfig.json` 中影响 vtsls 解析与跳转的
   配置项（`strictFunctionTypes`、`allowJs`、`@/*` 路径别名、`moduleResolution`、
   `include`、`experimentalDecorators`）。
-- 检查项目 `.openidea/settings.toml` 中的 `[toolDownloads]` `vueLanguageServerVersion`
-  与 `[languageServers.vtsls] enabled`；插件设置里填写了路径时，再按设置检查并补全
-  `[tools.vue-language-server] path` 与 `[languages.node] interpreter`（未填写不检查）。
-- 模板跳转回退：`.vue` 的 `<template>` 里，`@事件`、`:绑定`、`v-*` 指令与 `{{ … }}` 插值中的标识符，在语言服务器识别不到时可跳到 `<script>` 里的 `methods` / `computed` / `watch` / `data` / `props` / `setup` 成员或 `<script setup>` 顶层声明；结果与语言服务器结果合并，`v-for` 作用域变量、mixin、导入函数等仍由语言服务器处理。
-- 侧边栏展示当前值 → 期望值对照，点击单条诊断即可单独修复，工具栏支持一键修复全部。
+- 检查项目 `.openidea/settings.toml` 中的 `[toolDownloads]` `vueLanguageServerVersion`、
+  `[languageServers.vtsls] enabled`，以及存在时的 `[tools.vue-language-server] path` 与
+  `[languages.node] interpreter` 是否为正确的可执行文件（未设置不检查）。
+- 模板跳转：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持；本插件提供一定程度的跳转支持——`.vue` 的 `<template>` 里，`@事件`、`:绑定`、`v-*` 指令与 `{{ … }}` 插值中的标识符可跳到 `<script>` 里的 `methods` / `computed` / `watch` / `data` / `props` / `setup` 成员或 `<script setup>` 顶层声明；结果与语言服务器结果合并，`v-for` 作用域变量、mixin、导入函数等仍由语言服务器处理；可在插件设置 `templateNavigation` 中关闭（默认开启）。
+- 侧边栏（网页视图）分「说明 / 配置 / 路径设置 / 操作」四组，展示当前值 → 期望值对照，点击单条诊断即可单独修复，工具栏支持一键修复全部；非 Vue 2 项目工具栏置灰。
 - 运行文件位于应用本地数据目录
   `tools/vue-language-server-versions/<版本>/node_modules/.bin/vue-language-server[.cmd]`；
-  支持 Windows / macOS / Linux 路径推断、自定义数据目录与运行文件路径设置，
-  可用文件选择器选取可执行文件。
+  Vue2 侧边栏「路径设置」提供两个输入框 + 浏览/清除按钮，用文件选择器选可执行文件并写入
+  `.openidea/settings.toml`，选完会回显到输入框。
 - 按需或自动修复配置，保留注释与尾随逗号，并生成 `.vetur.bak` 备份。
 - 检测 `@vue/language-server` 版本：3.1+ 已不支持 Vue 2，推荐固定在 `3.0.11`（3.0.x）。
 
@@ -33,24 +33,28 @@ Syntax highlighting, completion and go-to-definition are provided by OpenIDEA's
 configuration for Vue 2:
 
 - Adds the `vueCompilerOptions` block for the project's Vue version: `{"target": 2.7}`
-  for Vue 2.7, `{"target": 2, "experimentalCompatMode": 2}` for older Vue 2 releases.
+  for Vue 2.7, `{"target": 2}` for older Vue 2 releases (`experimentalCompatMode` is optional).
 - Detects Vue 2 projects and checks `jsconfig.json` / `tsconfig.json` for the options
   vtsls needs (`strictFunctionTypes`, `allowJs`, `@/*` paths, `moduleResolution`,
   `include`, `experimentalDecorators`).
 - Checks the project's `.openidea/settings.toml` for `[toolDownloads] vueLanguageServerVersion`
-  and `[languageServers.vtsls] enabled`; when the plugin settings name a path, it also checks
-  and writes `[tools.vue-language-server] path` and `[languages.node] interpreter` (left alone
-  when the setting is empty).
-- Fallback Go to Definition in `.vue` templates: identifiers in `@event` handlers, `:bind`
-  values, `v-*` directives and `{{ … }}` interpolations jump to the matching `methods` /
-  `computed` / `watch` / `data` / `props` / `setup` member or a `<script setup>` top-level
-  declaration when the language server cannot resolve them; results merge with the language
-  server's (v-for scope variables, mixins and imported functions still come from it).
-- Shows current vs expected values in the Vue2 view; activate one issue to fix just that
-  setting, or use Fix All from the toolbar.
+  and `[languageServers.vtsls] enabled`, and — when present — whether
+  `[tools.vue-language-server] path` and `[languages.node] interpreter` name the right
+  executables (absent values are not checked).
+- Template navigation: because the related LSP integration can have issues, method
+  go-to-definition may not be supported; this plugin provides a degree of navigation
+  support — identifiers in `@event` handlers, `:bind` values, `v-*` directives and
+  `{{ … }}` interpolations in `.vue` templates jump to the matching `methods` / `computed` /
+  `watch` / `data` / `props` / `setup` member or a `<script setup>` top-level declaration.
+  Results merge with the language server's (v-for scope variables, mixins and imported
+  functions still come from it). Can be turned off with the `templateNavigation` plugin
+  setting (on by default).
+- The Vue2 view (an HTML page) has four groups — Info / Configuration / Executable paths /
+  Actions — with current vs expected values; activate one issue to fix just that setting,
+  or use Fix All from the toolbar. A non-Vue-2 project disables the toolbar.
 - The runtime lives under `<IDE local data>/tools/vue-language-server-versions/<version>/
-  node_modules/.bin/vue-language-server[.cmd]`; Windows / macOS / Linux path inference,
-  custom local data dirs and custom executable paths (chosen with a file dialog) are supported.
+  node_modules/.bin/vue-language-server[.cmd]`; Windows / macOS / Linux path inference and
+  custom executable paths (chosen with a file dialog) are supported.
 - Patches the config safely (preserves comments and trailing commas, keeps a
   `.vetur.bak` backup) on demand or automatically.
 - Warns when `@vue/language-server` is newer than 3.0.x (3.1+ dropped Vue 2)
@@ -61,6 +65,24 @@ configuration for Vue 2:
 authors = ["jackhb1999"]
 license = "MIT"
 change-notes = """
+## 0.0.4
+
+### 中文
+- 侧边栏改为网页视图，分为「说明 / 配置 / 路径设置 / 操作」四组；非 Vue 2 项目只显示「当前项目不是 Vue 2 项目」，工具栏按钮全部置灰不可点击。
+- 路径设置移到侧边栏：Vue Language Server 可执行文件与 Node 解释器两个输入框，各带「浏览…」（文件选择器，选完写入 `.openidea/settings.toml` 并回显到输入框）和「清除」按钮；可直接在输入框修改路径（回车/失焦提交）。
+- 插件设置页：`模板` 分组置顶；保留 `vueLanguageServerExecutablePath` / `nodeInterpreterPath` 两个路径设置项及其说明（作为期望值），下方两个「用文件选择器选择…」按钮仍可直接选文件写入 `.openidea/settings.toml`；工具栏移除 Set Path 按钮。
+- 模板跳转改名为「模板跳转」（去掉「回退」），说明补充：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持，插件提供一定程度的跳转支持。
+- `experimentalCompatMode` 改为可选非必需：Vue 2.6 及更旧只需 `{"target": 2}`，不再自动添加，已有的保留不报错。
+- 移除 Vue 2.6 提示里的「@volar/vue-language-server@1.x」建议。
+
+### English
+- The side bar is now an HTML page with four groups — Info / Configuration / Executable paths / Actions; a non-Vue 2 project shows only "Not a Vue 2 project" with every toolbar button disabled.
+- Path settings moved to the side bar: two inputs for the Vue Language Server executable and the Node interpreter, each with a "Browse…" (file dialog; the picked path is written into `.openidea/settings.toml` and echoed into the input) and a "Clear" button; paths can also be typed (Enter/blur commits).
+- Plugin settings page: the Template group is first; `vueLanguageServerExecutablePath` / `nodeInterpreterPath` and their descriptions are kept as expected values, with the two "Choose … with the file dialog…" buttons below writing into `.openidea/settings.toml`; the toolbar's Set Path button is removed.
+- Renamed "template navigation fallback" to "Template navigation"; the description now says that because the related LSP integration can have issues, method go-to-definition may not be supported and the plugin provides a degree of navigation support.
+- `experimentalCompatMode` is now optional: Vue 2.6 and older only need `{"target": 2}`; it is not added automatically and an existing value is kept and accepted.
+- Removed the "@volar/vue-language-server@1.x" suggestion from the Vue 2.6 note.
+
 ## 0.0.3
 
 ### 中文
@@ -143,7 +165,7 @@ languages = ["json", "jsonc", "toml"]
 kinds = ["code-actions"]
 languages = ["json", "jsonc", "toml"]
 
-# Fallback Go to Definition in Vue templates (@click="method", :prop, {{ expr }}).
+# Go to Definition in Vue templates (@click="method", :prop, {{ expr }}).
 [[contributes.providers]]
 kinds = ["definition"]
 languages = ["vue"]
@@ -206,6 +228,16 @@ title = "Vue2: Set Node Interpreter Path"
 category = "Vue2"
 
 [[contributes.commands]]
+id = "browse-vue-language-server-path"
+title = "Vue2: Choose Vue Language Server Executable…"
+category = "Vue2"
+
+[[contributes.commands]]
+id = "browse-node-interpreter-path"
+title = "Vue2: Choose Node Interpreter…"
+category = "Vue2"
+
+[[contributes.commands]]
 id = "open-permissions"
 title = "Vue2: Grant Optional Permissions"
 category = "Vue2"
@@ -232,3 +264,13 @@ title = "Vue2"
 id = "vue2"
 title = "Vue 2 Adaptation"
 schema = "settings/vetur.json"
+
+# Buttons on the settings page: open the OS file dialog and write the picked
+# executable into .openidea/settings.toml.
+[[contributes.settings.pages.actions]]
+title = "Choose vue-language-server executable with the file dialog…"
+command = "browse-vue-language-server-path"
+
+[[contributes.settings.pages.actions]]
+title = "Choose node executable with the file dialog…"
+command = "browse-node-interpreter-path"

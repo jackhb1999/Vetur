@@ -220,10 +220,20 @@ pub fn remove_entry(text: &str, section: &str, key: &str) -> String {
 
 fn remove_empty_section(text: &str, section: &str) -> String {
     let header = format!("[{section}]");
-    let Some(pos) = text.find(&header) else {
+    // Only a real header line (`[section]`, not `# [section]` in a comment).
+    let mut offset = 0;
+    let mut found = None;
+    for raw in text.split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\r', '\n']);
+        if line.trim() == header {
+            found = Some((offset, offset + raw.len()));
+            break;
+        }
+        offset += raw.len();
+    }
+    let Some((pos, header_end)) = found else {
         return text.to_owned();
     };
-    let header_end = text[pos..].find('\n').map_or(text.len(), |i| pos + i + 1);
     let next = text[header_end..]
         .find("\n[")
         .map_or(text.len(), |i| header_end + i + 1);
@@ -248,16 +258,18 @@ pub enum IdeIssue {
     /// `[languageServers.vtsls] enabled` is not `true`.
     VtslsEnabled { actual: Option<String> },
     /// `[tools.vue-language-server] path` does not match the path configured in
-    /// the plugin settings (checked only when that setting is set).
+    /// the plugin settings (`expected: Some`), or does not name a Vue-2 compatible
+    /// vue-language-server executable (`expected: None`).
     ToolPath {
         actual: Option<String>,
-        expected: String,
+        expected: Option<String>,
     },
-    /// `[languages.node] interpreter` does not match the Node interpreter
-    /// configured in the plugin settings (checked only when that setting is set).
+    /// `[languages.node] interpreter` does not match the interpreter configured
+    /// in the plugin settings (`expected: Some`), or does not name a node
+    /// executable (`expected: None`).
     NodeInterpreter {
         actual: Option<String>,
-        expected: String,
+        expected: Option<String>,
     },
 }
 
@@ -280,9 +292,6 @@ impl IdeIssue {
             } | Self::ToolPath {
                 actual: Some(_),
                 ..
-            } | Self::NodeInterpreter {
-                actual: Some(_),
-                ..
             }
         )
     }
@@ -297,32 +306,26 @@ impl IdeIssue {
                 &toml_string(expected),
             ),
             Self::VtslsEnabled { .. } => upsert(text, "languageServers.vtsls", "enabled", "true"),
-            Self::ToolPath { expected, .. } => upsert(
+            Self::ToolPath {
+                expected: Some(wanted),
+                ..
+            } => upsert(
                 text,
                 "tools.vue-language-server",
                 "path",
-                &toml_string(expected),
+                &toml_string(wanted),
             ),
-            Self::NodeInterpreter { expected, .. } => {
-                // Set the configured interpreter, and only supply the package
-                // manager / runtime defaults when the file has none.
-                let out = upsert(
-                    text,
-                    "languages.node",
-                    "interpreter",
-                    &toml_string(expected),
-                );
-                let doc = TomlDoc::parse(&out);
-                let out = if doc.value("languages.node", "packageManager").is_none() {
-                    upsert(&out, "languages.node", "packageManager", "\"npm\"")
-                } else {
-                    out
-                };
-                if doc.value("languages.node", "runtime").is_none() {
-                    upsert(&out, "languages.node", "runtime", "\"node\"")
-                } else {
-                    out
-                }
+            // An invalid override is removed so the IDE resolves the managed
+            // runtime from vueLanguageServerVersion again.
+            Self::ToolPath { expected: None, .. } => {
+                remove_entry(text, "tools.vue-language-server", "path")
+            }
+            Self::NodeInterpreter {
+                expected: Some(wanted),
+                ..
+            } => set_node_interpreter(text, Some(wanted)),
+            Self::NodeInterpreter { expected: None, .. } => {
+                remove_entry(text, "languages.node", "interpreter")
             }
         }
     }
@@ -375,49 +378,105 @@ impl IdeIssue {
                 (title, detail)
             }
             Self::ToolPath { actual, expected } => {
+                let actual_text =
+                    actual
+                        .as_deref()
+                        .unwrap_or(if chinese { "缺失" } else { "missing" });
+                if let Some(expected) = expected {
+                    let (title, detail) = if chinese {
+                        (
+                            "tools.vue-language-server.path 与插件设置不一致".into(),
+                            format!(
+                                "插件设置中已指定 vueLanguageServerExecutablePath = {expected}；\
+                                 项目 .openidea/settings.toml 的 [tools.vue-language-server] path 当前为 {actual_text}。\
+                                 点击修复会按插件设置写入该路径。"
+                            ),
+                        )
+                    } else {
+                        (
+                            "tools.vue-language-server.path does not match the plugin setting"
+                                .into(),
+                            format!(
+                                "The plugin's vueLanguageServerExecutablePath is {expected}, while \
+                                 [tools.vue-language-server] path in .openidea/settings.toml is \
+                                 {actual_text}. The fix writes the path from the plugin setting."
+                            ),
+                        )
+                    };
+                    return (title, detail);
+                }
                 let (title, detail) = if chinese {
                     (
-                        "tools.vue-language-server.path 与插件设置不一致".into(),
+                        "tools.vue-language-server.path 未指向 Vue 2 兼容的可执行文件".into(),
                         format!(
-                            "插件设置中已指定 vueLanguageServerExecutablePath = {expected}；\
-                             项目 .openidea/settings.toml 的 [tools.vue-language-server] path 当前为 {}。\
-                             点击修复会按插件设置写入该路径。",
-                            actual.as_deref().unwrap_or("缺失")
+                            ".openidea/settings.toml 的 [tools.vue-language-server] path = {actual_text} \
+                             不是 Vue 2 兼容的 vue-language-server 可执行文件（Windows 应为 vue-language-server.cmd，\
+                             macOS/Linux 应为 vue-language-server；IDE 托管目录应为 \
+                             tools/vue-language-server-versions/3.0.x/）。\
+                             在侧边栏「路径设置」或「操作」里重新选择可执行文件，或点击修复移除该 path，\
+                             由 IDE 按 vueLanguageServerVersion 自动解析。"
                         ),
                     )
                 } else {
                     (
-                        "tools.vue-language-server.path does not match the plugin setting".into(),
+                        "tools.vue-language-server.path is not a Vue 2 vue-language-server".into(),
                         format!(
-                            "The plugin's vueLanguageServerExecutablePath is {expected}, while \
-                             [tools.vue-language-server] path in .openidea/settings.toml is {}. \
-                             The fix writes the path from the plugin setting.",
-                            actual.as_deref().unwrap_or("missing")
+                            "[tools.vue-language-server] path = {actual_text} in .openidea/settings.toml is \
+                             not a Vue 2 compatible vue-language-server executable (expected \
+                             vue-language-server.cmd on Windows, vue-language-server on macOS/Linux; \
+                             under tools/vue-language-server-versions/3.0.x/ for the managed runtime). \
+                             Pick the executable again in the sidebar's path settings, or let the fix \
+                             remove the path so the IDE resolves vueLanguageServerVersion."
                         ),
                     )
                 };
                 (title, detail)
             }
             Self::NodeInterpreter { actual, expected } => {
+                let actual_text =
+                    actual
+                        .as_deref()
+                        .unwrap_or(if chinese { "缺失" } else { "missing" });
+                if let Some(expected) = expected {
+                    let (title, detail) = if chinese {
+                        (
+                            "[languages.node] interpreter 与插件设置不一致".into(),
+                            format!(
+                                "Vue 2 适配 Node 14–18；插件设置中已指定 nodeInterpreterPath = {expected}，\
+                                 项目 .openidea/settings.toml 的 [languages.node] interpreter 当前为 {actual_text}。\
+                                 点击修复会写入该解释器，并在缺失时补上 packageManager = \"npm\" 与 runtime = \"node\"。"
+                            ),
+                        )
+                    } else {
+                        (
+                            "[languages.node] interpreter does not match the plugin setting".into(),
+                            format!(
+                                "Vue 2 targets Node 14–18. The plugin's nodeInterpreterPath is {expected}, \
+                                 while [languages.node] interpreter in .openidea/settings.toml is \
+                                 {actual_text}. The fix writes that interpreter and adds packageManager = \
+                                 \"npm\" and runtime = \"node\" when they are missing."
+                            ),
+                        )
+                    };
+                    return (title, detail);
+                }
                 let (title, detail) = if chinese {
                     (
-                        "[languages.node] interpreter 与插件设置不一致".into(),
+                        "[languages.node] interpreter 不是 node 可执行文件".into(),
                         format!(
-                            "Vue 2 适配 Node 14–18；插件设置中已指定 nodeInterpreterPath = {expected}，\
-                             项目 .openidea/settings.toml 的 [languages.node] interpreter 当前为 {}。\
-                             点击修复会写入该解释器，并在缺失时补上 packageManager = \"npm\" 与 runtime = \"node\"。",
-                            actual.as_deref().unwrap_or("缺失")
+                            "Vue 2 适配 Node 14–18；.openidea/settings.toml 的 [languages.node] interpreter = {actual_text} \
+                             不是 node 可执行文件（Windows 应为 node.exe，macOS/Linux 应为 bin/node）。\
+                             在侧边栏「路径设置」或「操作」里重新选择 node 可执行文件，或点击修复移除该项。"
                         ),
                     )
                 } else {
                     (
-                        "[languages.node] interpreter does not match the plugin setting".into(),
+                        "[languages.node] interpreter is not a node executable".into(),
                         format!(
-                            "Vue 2 targets Node 14–18. The plugin's nodeInterpreterPath is {expected}, \
-                             while [languages.node] interpreter in .openidea/settings.toml is {}. \
-                             The fix writes that interpreter and adds packageManager = \"npm\" and \
-                             runtime = \"node\" when they are missing.",
-                            actual.as_deref().unwrap_or("missing")
+                            "Vue 2 targets Node 14–18; [languages.node] interpreter = {actual_text} in \
+                             .openidea/settings.toml is not a node executable (expected node.exe on \
+                             Windows, bin/node on macOS/Linux). Pick the node executable again in the \
+                             sidebar's path settings, or let the fix remove the entry."
                         ),
                     )
                 };
@@ -430,7 +489,8 @@ impl IdeIssue {
 /// What the plugin settings ask `.openidea/settings.toml` to contain.
 ///
 /// `tool_path` and `node_interpreter` are optional: when the matching plugin
-/// setting is empty, that check is skipped entirely.
+/// setting is empty, the value present in the file is only validated; when it
+/// is set, the file must use exactly that path.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Expected<'a> {
     pub version: &'a str,
@@ -465,46 +525,77 @@ pub fn vue_two_version_ok(value: &str) -> bool {
 }
 
 /// Whether an explicit `tools.vue-language-server.path` is compatible with Vue 2.
+///
+/// A path under the IDE's managed `vue-language-server-versions/<release>` tree
+/// must select the 3.0.x line; any other path is accepted when its file name is
+/// a `vue-language-server` executable.
 pub fn tool_path_ok(path: &str) -> bool {
-    let path = path.replace('\\', "/");
-    let path = path.to_ascii_lowercase();
-    if path.contains("vue-language-server-versions/") {
-        // IDE-managed release path: must select 3.0.x, not latest or 3.1+.
-        let Some(release) = path.split("vue-language-server-versions/").nth(1) else {
-            return false;
-        };
-        let release = release.split('/').next().unwrap_or("");
+    let normalized = path.replace('\\', "/");
+    let lower = normalized.to_ascii_lowercase();
+    if lower.contains("vue-language-server-versions/") {
+        let release = lower
+            .split("vue-language-server-versions/")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .unwrap_or("");
         return vue_two_version_ok(release);
     }
-    // A local/custom path can be valid if it names a 3.0.x server; otherwise
-    // we cannot prove compatibility and treat it as an override to review.
-    path.contains("3.0.") && !path.contains("3.1.") && !path.contains("3.2.")
+    crate::runtime::looks_like_vue_language_server(path)
 }
 
-/// The expected TOML block a Vue 2 project should have.
+/// The recommended TOML block a Vue 2 project should have.
 pub fn snippet(expected: &Expected) -> String {
     let mut out = format!(
         "[toolDownloads]\nvueLanguageServerVersion = {}\n\n\
          [languageServers.vtsls]\nenabled = true\n",
         toml_string(expected.version)
     );
-    if let Some(path) = non_empty(expected.tool_path) {
-        out.push_str(&format!(
-            "\n[tools.vue-language-server]\npath = {}\n",
-            toml_string(path)
-        ));
-    }
-    if let Some(node) = non_empty(expected.node_interpreter) {
-        out.push_str(&format!(
-            "\n[languages.node]\ninterpreter = {}\npackageManager = \"npm\"\nruntime = \"node\"\n",
-            toml_string(node)
-        ));
-    }
     out.push_str(
-        "\n# Vue 2 适配 Node 14–18；在 \"Vue2\" 插件设置中可固定 Node 解释器与 \
-         vue-language-server 路径，未设置时插件不检查对应项。\n",
+        "\n# Vue 2 适配 Node 14–18；可执行文件路径在 Vue2 侧边栏「路径设置」里选择并写入：\n\
+         # [tools.vue-language-server]\n\
+         # path = \".../tools/vue-language-server-versions/<版本>/node_modules/.bin/vue-language-server.cmd\"\n\
+         # [languages.node]\n\
+         # interpreter = \".../node\"\n",
     );
     out
+}
+
+/// Writes (or clears, for `None`) `[tools.vue-language-server] path`.
+pub fn set_tool_path(text: &str, path: Option<&str>) -> String {
+    match path.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(path) => upsert(
+            text,
+            "tools.vue-language-server",
+            "path",
+            &toml_string(path),
+        ),
+        None => remove_entry(text, "tools.vue-language-server", "path"),
+    }
+}
+
+/// Writes (or clears, for `None`) `[languages.node] interpreter`, supplying the
+/// package manager / runtime defaults when the file has none.
+pub fn set_node_interpreter(text: &str, interpreter: Option<&str>) -> String {
+    let Some(interpreter) = interpreter.map(str::trim).filter(|p| !p.is_empty()) else {
+        return remove_entry(text, "languages.node", "interpreter");
+    };
+    let out = upsert(
+        text,
+        "languages.node",
+        "interpreter",
+        &toml_string(interpreter),
+    );
+    let doc = TomlDoc::parse(&out);
+    let out = if doc.value("languages.node", "packageManager").is_none() {
+        upsert(&out, "languages.node", "packageManager", "\"npm\"")
+    } else {
+        out
+    };
+    if doc.value("languages.node", "runtime").is_none() {
+        upsert(&out, "languages.node", "runtime", "\"node\"")
+    } else {
+        out
+    }
 }
 
 /// Inspects `.openidea/settings.toml` text (empty when the file is absent).
@@ -522,25 +613,40 @@ pub fn analyze(text: &str, expected: &Expected) -> Vec<IdeIssue> {
     if vtsls.as_deref() != Some("true") {
         issues.push(IdeIssue::VtslsEnabled { actual: vtsls });
     }
-    // Both of these are checked only when the plugin settings name a target:
-    // an unset setting means "leave whatever the project already has".
+    // The two paths live in `.openidea/settings.toml`. A plugin setting names
+    // the expected path (the file must use exactly it); when the setting is
+    // empty, a present value is only validated (absent = not checked).
+    let path = doc.value("tools.vue-language-server", "path");
     if let Some(wanted) = non_empty(expected.tool_path) {
-        let actual = doc.value("tools.vue-language-server", "path");
-        if actual.as_deref() != Some(wanted) {
+        if path.as_deref() != Some(wanted) {
             issues.push(IdeIssue::ToolPath {
-                actual,
-                expected: wanted.to_owned(),
+                actual: path,
+                expected: Some(wanted.to_owned()),
             });
         }
+    } else if let Some(actual) = path
+        && !tool_path_ok(&actual)
+    {
+        issues.push(IdeIssue::ToolPath {
+            actual: Some(actual),
+            expected: None,
+        });
     }
+    let interpreter = doc.value("languages.node", "interpreter");
     if let Some(wanted) = non_empty(expected.node_interpreter) {
-        let actual = doc.value("languages.node", "interpreter");
-        if actual.as_deref() != Some(wanted) {
+        if interpreter.as_deref() != Some(wanted) {
             issues.push(IdeIssue::NodeInterpreter {
-                actual,
-                expected: wanted.to_owned(),
+                actual: interpreter,
+                expected: Some(wanted.to_owned()),
             });
         }
+    } else if let Some(actual) = interpreter
+        && !crate::runtime::looks_like_node(&actual)
+    {
+        issues.push(IdeIssue::NodeInterpreter {
+            actual: Some(actual),
+            expected: None,
+        });
     }
     issues
 }
@@ -663,85 +769,197 @@ enabled = false
     }
 
     #[test]
-    fn checks_the_tool_path_only_when_the_plugin_setting_names_one() {
-        let text = "\
-[toolDownloads]
-vueLanguageServerVersion = \"latest\"
-
-[languageServers.vtsls]
-enabled = true
-
+    fn validates_the_tool_path_when_it_is_present() {
+        let expected = Expected::new(DEFAULT_VUE_LS_VERSION);
+        let managed = |release: &str| {
+            format!(
+                "
 [tools.vue-language-server]
-path = \"C:/tools/vue-language-server-versions/latest/node_modules/.bin/vue-language-server.cmd\"
-";
-        // Not configured in the plugin settings: the path is left alone.
-        let unconfigured = Expected::new(DEFAULT_VUE_LS_VERSION);
-        let issues = analyze(text, &unconfigured);
-        assert_eq!(issues.len(), 1);
-        assert_eq!(issues[0].key(), "settings-vue-version");
-
-        // Configured: the project's path is compared against it and rewritten.
-        let wanted = "C:/tools/vue-language-server-versions/3.0.11/node_modules/.bin/vue-language-server.cmd";
-        let configured = Expected {
-            tool_path: Some(wanted),
-            ..Expected::new(DEFAULT_VUE_LS_VERSION)
+path = \"C:/tools/vue-language-server-versions/{release}/node_modules/.bin/vue-language-server.cmd\"
+"
+            )
         };
-        let issues = analyze(text, &configured);
-        assert!(issues.iter().any(|i| i.key() == "settings-tool-path"));
-        let patched = patch(text, &configured);
-        assert!(analyze(&patched, &configured).is_empty(), "{patched}");
-        assert!(patched.contains(wanted));
+        // Absent: not checked.
+        assert!(
+            !analyze("", &expected)
+                .iter()
+                .any(|i| i.key() == "settings-tool-path")
+        );
+        // Valid managed release and a custom executable.
+        for good in [
+            managed("3.0.11"),
+            "
+[tools.vue-language-server]
+path = \"C:/tools/vue-language-server.cmd\"
+"
+            .into(),
+            "
+[tools.vue-language-server]
+path = \"/usr/local/bin/vue-language-server\"
+"
+            .into(),
+        ] {
+            assert!(
+                !analyze(&good, &expected)
+                    .iter()
+                    .any(|i| i.key() == "settings-tool-path"),
+                "{good}"
+            );
+        }
+        // Invalid: a non-3.0.x managed release or a non-executable file.
+        for bad in [
+            managed("latest"),
+            managed("3.2.0"),
+            "
+[tools.vue-language-server]
+path = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-language-server.cmd\"
+"
+            .into(),
+            "
+[tools.vue-language-server]
+path = \"C:/tools/foo.exe\"
+"
+            .into(),
+        ] {
+            let issues = analyze(&bad, &expected);
+            assert!(
+                issues.iter().any(|i| i.key() == "settings-tool-path"),
+                "{bad}"
+            );
+            let patched = patch(&bad, &expected);
+            assert!(
+                !analyze(&patched, &expected)
+                    .iter()
+                    .any(|i| i.key() == "settings-tool-path"),
+                "{patched}"
+            );
+            assert!(
+                !patched.contains("[tools.vue-language-server]"),
+                "{patched}"
+            );
+        }
     }
 
     #[test]
-    fn checks_the_node_interpreter_only_when_configured() {
-        let node = r"C:\Users\me\AppData\Roaming\nvm\v16.20.2\node.exe";
-        let configured = Expected {
-            node_interpreter: Some(node),
-            ..Expected::new(DEFAULT_VUE_LS_VERSION)
-        };
-        let issues = analyze("", &configured);
+    fn validates_the_node_interpreter_when_it_is_present() {
+        let expected = Expected::new(DEFAULT_VUE_LS_VERSION);
+        // Absent: not checked.
+        assert!(
+            !analyze("", &expected)
+                .iter()
+                .any(|i| i.key() == "settings-node-interpreter")
+        );
+        // Valid interpreters.
+        for good in [
+            "[languages.node]
+interpreter = \"C:/Program Files/nodejs/node.exe\"
+",
+            "[languages.node]
+interpreter = \"/usr/local/bin/node\"
+",
+        ] {
+            assert!(
+                !analyze(good, &expected)
+                    .iter()
+                    .any(|i| i.key() == "settings-node-interpreter"),
+                "{good}"
+            );
+        }
+        // An invalid interpreter is reported and removed by the fix.
+        let bad = "[languages.node]
+interpreter = \"/usr/local/bin/npm\"
+";
+        let issues = analyze(bad, &expected);
         assert!(
             issues
                 .iter()
-                .any(|i| i.key() == "settings-node-interpreter")
+                .any(|i| i.key() == "settings-node-interpreter"),
+            "{issues:?}"
         );
-
-        let patched = patch("", &configured);
-        assert!(analyze(&patched, &configured).is_empty(), "{patched}");
-        assert!(patched.contains(
-            r#"interpreter = "C:\\Users\\me\\AppData\\Roaming\\nvm\\v16.20.2\\node.exe""#
-        ));
-        assert!(patched.contains("packageManager = \"npm\""));
-        assert!(patched.contains("runtime = \"node\""));
-
-        // Without the setting the interpreter is not checked.
+        let patched = patch(bad, &expected);
+        assert!(!patched.contains("interpreter"), "{patched}");
         assert!(
-            !analyze("", &Expected::new(DEFAULT_VUE_LS_VERSION))
-                .iter()
-                .any(|i| i.key() == "settings-node-interpreter")
+            analyze(&patched, &expected).is_empty(),
+            "no issue after removing it: {patched}"
         );
     }
 
     #[test]
-    fn keeps_existing_node_package_manager_and_runtime() {
-        let text = "\
-[languages.node]
+    fn set_node_interpreter_keeps_existing_package_manager_and_runtime() {
+        let text = "[languages.node]
 interpreter = \"C:/old/node.exe\"
 packageManager = \"yarn\"
 runtime = \"bun\"
 ";
-        let configured = Expected {
-            node_interpreter: Some("C:/new/node.exe"),
-            ..Expected::new(DEFAULT_VUE_LS_VERSION)
-        };
-        let patched = patch(text, &configured);
+        let patched = set_node_interpreter(text, Some("C:/new/node.exe"));
         assert!(
             patched.contains("interpreter = \"C:/new/node.exe\""),
             "{patched}"
         );
         assert!(patched.contains("packageManager = \"yarn\""), "{patched}");
         assert!(patched.contains("runtime = \"bun\""), "{patched}");
+
+        // A fresh section gets the defaults.
+        let patched = set_node_interpreter("", Some("C:/new/node.exe"));
+        assert!(patched.contains("packageManager = \"npm\""), "{patched}");
+        assert!(patched.contains("runtime = \"node\""), "{patched}");
+
+        // Clearing removes the key.
+        let cleared = set_node_interpreter(&patched, None);
+        assert!(!cleared.contains("interpreter"), "{cleared}");
+    }
+
+    #[test]
+    fn compares_the_path_with_the_plugin_setting_when_it_is_set() {
+        let wanted = "C:/tools/vue-language-server-versions/3.0.11/node_modules/.bin/vue-language-server.cmd";
+        let expected = Expected {
+            tool_path: Some(wanted),
+            ..Expected::new(DEFAULT_VUE_LS_VERSION)
+        };
+        // Missing in the file: reported and written by the fix.
+        let issues = analyze("", &expected);
+        assert!(issues.iter().any(|i| i.key() == "settings-tool-path"));
+        let patched = patch("", &expected);
+        assert!(patched.contains(wanted), "{patched}");
+        assert!(
+            !analyze(&patched, &expected)
+                .iter()
+                .any(|i| i.key() == "settings-tool-path"),
+            "{patched}"
+        );
+        // A different value is rewritten to the expected one.
+        let text = "[tools.vue-language-server]
+path = \"C:/other/vue-language-server.cmd\"
+";
+        let patched = patch(text, &expected);
+        assert!(patched.contains(wanted), "{patched}");
+    }
+
+    #[test]
+    fn compares_the_node_interpreter_with_the_plugin_setting_when_it_is_set() {
+        let node = "C:/Program Files/nodejs/node.exe";
+        let expected = Expected {
+            node_interpreter: Some(node),
+            ..Expected::new(DEFAULT_VUE_LS_VERSION)
+        };
+        let issues = analyze("", &expected);
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.key() == "settings-node-interpreter")
+        );
+        let patched = patch("", &expected);
+        assert!(
+            patched.contains(r#"interpreter = "C:/Program Files/nodejs/node.exe""#),
+            "{patched}"
+        );
+        assert!(patched.contains("packageManager = \"npm\""), "{patched}");
+        assert!(
+            !analyze(&patched, &expected)
+                .iter()
+                .any(|i| i.key() == "settings-node-interpreter"),
+            "{patched}"
+        );
     }
 
     #[test]

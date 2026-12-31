@@ -11,12 +11,13 @@ mod ide_settings;
 mod jsonc;
 mod runtime;
 mod server;
+mod view;
 mod vue;
 mod vue_nav;
 
 use config::{ConfigSettings, ConfigState};
 use diagnostics::{Action, Diagnostic, Severity};
-use openidea_plugin::views::{Body, Button, TreeItem, View, ViewEvent, Viewport, Views};
+use openidea_plugin::views::{Body, Button, View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
     Context, Error, Event, EventKind, FileDialog, FileFilter, Invocation, NotificationAction,
     NotificationLevel, PickItem, Plugin, host, register_plugin,
@@ -49,6 +50,7 @@ struct Settings {
     auto_fix: bool,
     config: ConfigSettings,
     check_version: bool,
+    template_navigation: bool,
     expected_version: String,
     executable_path: String,
     node_interpreter: String,
@@ -78,6 +80,7 @@ impl Settings {
                 manage_vue_compiler_options: boolean("manageVueCompilerOptions", true),
             },
             check_version: boolean("checkServerVersion", true),
+            template_navigation: boolean("templateNavigation", true),
             expected_version,
             executable_path: string("vueLanguageServerExecutablePath"),
             node_interpreter: string("nodeInterpreterPath"),
@@ -259,23 +262,15 @@ impl Vetur {
             }
             match ide_settings::TomlDoc::parse(&ide_text).value("languages.node", "interpreter") {
                 Some(interpreter) => lines.push(format!(
-                    "    {} [插件设置 nodeInterpreterPath：{}]",
+                    "    {}",
                     ide_settings::status_line(
                         &ide_text,
                         "languages.node",
                         "interpreter",
                         &interpreter
-                    ),
-                    settings
-                        .configured_node_interpreter()
-                        .unwrap_or("未设置，不检查")
+                    )
                 )),
-                None => lines.push(format!(
-                    "    · [languages.node] interpreter 未设置（插件设置 nodeInterpreterPath：{}）",
-                    settings
-                        .configured_node_interpreter()
-                        .unwrap_or("未设置，不检查")
-                )),
+                None => lines.push("    · [languages.node] interpreter 未设置（不检查）".into()),
             }
             lines.push("    · Vue 2 适配 Node 14–18".into());
             for issue in &ide_issues {
@@ -369,26 +364,19 @@ impl Vetur {
                     managed.as_deref().unwrap_or("the managed runtime")
                 )),
             }
-            match ide_settings::TomlDoc::parse(&ide_text).value("languages.node", "interpreter")
-            {
+            match ide_settings::TomlDoc::parse(&ide_text).value("languages.node", "interpreter") {
                 Some(interpreter) => lines.push(format!(
-                    "    {} [plugin setting nodeInterpreterPath: {}]",
+                    "    {}",
                     ide_settings::status_line(
                         &ide_text,
                         "languages.node",
                         "interpreter",
                         &interpreter
-                    ),
-                    settings
-                        .configured_node_interpreter()
-                        .unwrap_or("unset, not checked")
+                    )
                 )),
-                None => lines.push(format!(
-                    "    . [languages.node] interpreter not set (plugin setting nodeInterpreterPath: {})",
-                    settings
-                        .configured_node_interpreter()
-                        .unwrap_or("unset, not checked")
-                )),
+                None => {
+                    lines.push("    . [languages.node] interpreter not set (not checked)".into())
+                }
             }
             lines.push("    . Vue 2 targets Node 14-18".into());
             for issue in &ide_issues {
@@ -748,14 +736,7 @@ fn set_path_command(vetur: &mut Vetur, ctx: &Invocation) -> Result<Option<String
             } else {
                 "Choose the vue-language-server executable (not a folder)"
             },
-            &FileDialog {
-                save: false,
-                name: None,
-                filters: vec![FileFilter {
-                    name: "vue-language-server".into(),
-                    extensions: vec!["cmd".into(), "exe".into(), "sh".into(), "".into()],
-                }],
-            },
+            &vue_language_server_dialog(),
         )?,
         Some("input") => host::input(
             if chinese {
@@ -775,31 +756,33 @@ fn set_path_command(vetur: &mut Vetur, ctx: &Invocation) -> Result<Option<String
         _ => None,
     };
     let selected = chosen.as_deref().map(str::trim).filter(|p| !p.is_empty());
-    let mut patched = match selected {
-        Some(path) => ide_settings::upsert(
-            &text,
-            "tools.vue-language-server",
-            "path",
-            &ide_settings::toml_string(path),
-        ),
-        None => ide_settings::remove_entry(&text, "tools.vue-language-server", "path"),
-    };
-    let expected = ide_settings::Expected {
-        tool_path: selected,
-        ..settings.expected()
-    };
-    patched = ide_settings::patch(&patched, &expected);
-    write_settings_file(&project, &text, &patched).map_err(|err| write_error(err, chinese))?;
+    apply_tool_path(vetur, ctx, &project, selected, chinese)
+}
+
+/// Writes `[tools.vue-language-server] path` (or removes it when `selected` is
+/// `None`) and notifies the user.
+fn apply_tool_path(
+    vetur: &mut Vetur,
+    ctx: &Invocation,
+    project: &host::Project,
+    selected: Option<&str>,
+    chinese: bool,
+) -> Result<Option<String>, Error> {
+    let text = project
+        .read_file(ide_settings::SETTINGS_PATH)
+        .unwrap_or_default();
+    let patched = ide_settings::set_tool_path(&text, selected);
+    write_settings_file(project, &text, &patched).map_err(|err| write_error(err, chinese))?;
 
     let incompatible = selected.is_some_and(|path| !ide_settings::tool_path_ok(path));
-    let not_executable =
-        selected.is_some_and(|path| !runtime::looks_like_vue_language_server(path));
+    let settings = Settings::load();
     let configured = settings.configured_tool_path();
-    let conflicts = configured.is_some_and(|c| selected != Some(c));
+    let conflicts =
+        configured.is_some_and(|c| selected.map(str::trim).filter(|v| !v.is_empty()) != Some(c));
     let mut body = if chinese {
         match selected {
             Some(path) if incompatible => format!(
-                "已写入 [tools.vue-language-server] path = {path}，但该路径未指向 3.0.x，可能被诊断标记为不兼容。"
+                "已写入 [tools.vue-language-server] path = {path}，但该路径不是 Vue 2 兼容的 vue-language-server。"
             ),
             Some(path) => {
                 format!("已写入 [tools.vue-language-server] path = {path}。重启语言服务器以生效。")
@@ -812,17 +795,19 @@ fn set_path_command(vetur: &mut Vetur, ctx: &Invocation) -> Result<Option<String
     } else {
         match selected {
             Some(path) if incompatible => format!(
-                "Set [tools.vue-language-server] path = {path}, but it does not appear to target 3.0.x and may be flagged as incompatible."
+                "Set [tools.vue-language-server] path = {path}, but it is not a Vue 2 compatible vue-language-server."
             ),
-            Some(path) => format!("Set [tools.vue-language-server] path = {path}. Restart the language server to apply."),
+            Some(path) => format!(
+                "Set [tools.vue-language-server] path = {path}. Restart the language server to apply."
+            ),
             None => "Removed the path override; OpenIDEA now resolves the managed runtime from vueLanguageServerVersion.".into(),
         }
     };
-    if not_executable {
+    if incompatible {
         body.push_str(if chinese {
-            " 注意：选中的不是 vue-language-server 可执行文件（应为 Windows 的 vue-language-server.cmd 或 macOS/Linux 的 vue-language-server）。"
+            " 注意：要选到可执行文件本身（Windows 为 vue-language-server.cmd，macOS/Linux 为 vue-language-server）。"
         } else {
-            " Note: the chosen file is not a vue-language-server executable (expected vue-language-server.cmd on Windows, vue-language-server on macOS/Linux)."
+            " Note: pick the executable file itself (vue-language-server.cmd on Windows, vue-language-server on macOS/Linux)."
         });
     }
     if let Some(configured) = configured
@@ -838,7 +823,7 @@ fn set_path_command(vetur: &mut Vetur, ctx: &Invocation) -> Result<Option<String
             )
         });
     }
-    let level = if incompatible || not_executable || conflicts {
+    let level = if incompatible || conflicts {
         NotificationLevel::Warning
     } else {
         NotificationLevel::Info
@@ -863,7 +848,6 @@ fn set_node_interpreter_command(
     vetur: &mut Vetur,
     ctx: &Invocation,
 ) -> Result<Option<String>, Error> {
-    let settings = Settings::load();
     let chinese = host::locale().starts_with("zh");
     let project =
         current_project(Some(ctx)).ok_or_else(|| Error::NotFound("no open project".into()))?;
@@ -923,14 +907,7 @@ fn set_node_interpreter_command(
             } else {
                 "Choose the node executable (not a folder; node.exe on Windows, node on macOS/Linux)"
             },
-            &FileDialog {
-                save: false,
-                name: None,
-                filters: vec![FileFilter {
-                    name: "node".into(),
-                    extensions: vec!["exe".into(), "".into()],
-                }],
-            },
+            &node_dialog(),
         )?,
         Some("input") => host::input(
             if chinese {
@@ -943,37 +920,42 @@ fn set_node_interpreter_command(
         _ => None,
     };
     let selected = chosen.as_deref().map(str::trim).filter(|p| !p.is_empty());
-    let expected = ide_settings::Expected {
-        node_interpreter: selected,
-        ..settings.expected()
-    };
-    // `patch` writes the interpreter and the packageManager/runtime defaults;
-    // clearing removes the key and leaves the rest of the section alone.
-    let patched = match selected {
-        Some(_) => ide_settings::patch(&text, &expected),
-        None => {
-            let cleared = ide_settings::remove_entry(&text, "languages.node", "interpreter");
-            ide_settings::patch(&cleared, &expected)
-        }
-    };
-    write_settings_file(&project, &text, &patched).map_err(|err| write_error(err, chinese))?;
+    apply_node_interpreter(vetur, ctx, &project, selected, chinese)
+}
 
-    let configured = settings.configured_node_interpreter();
-    let conflicts = configured.is_some_and(|c| selected != Some(c));
+/// Writes `[languages.node] interpreter` (or removes it when `selected` is
+/// `None`) and notifies the user.
+fn apply_node_interpreter(
+    vetur: &mut Vetur,
+    ctx: &Invocation,
+    project: &host::Project,
+    selected: Option<&str>,
+    chinese: bool,
+) -> Result<Option<String>, Error> {
+    let text = project
+        .read_file(ide_settings::SETTINGS_PATH)
+        .unwrap_or_default();
+    let patched = ide_settings::set_node_interpreter(&text, selected);
+    write_settings_file(project, &text, &patched).map_err(|err| write_error(err, chinese))?;
+
     let not_executable = selected.is_some_and(|path| !runtime::looks_like_node(path));
+    let settings = Settings::load();
+    let configured = settings.configured_node_interpreter();
+    let conflicts =
+        configured.is_some_and(|c| selected.map(str::trim).filter(|v| !v.is_empty()) != Some(c));
     let mut body = if chinese {
         match selected {
             Some(path) => format!(
                 "已写入 [languages.node] interpreter = {path}。Vue 2 适配 Node 14–18；重启语言服务器以生效。"
             ),
-            None => "已清除 [languages.node] interpreter，插件不再检查该项。".into(),
+            None => "已清除 [languages.node] interpreter。".into(),
         }
     } else {
         match selected {
             Some(path) => format!(
                 "Set [languages.node] interpreter = {path}. Vue 2 targets Node 14–18; restart the language server to apply."
             ),
-            None => "Cleared [languages.node] interpreter; the plugin no longer checks it.".into(),
+            None => "Cleared [languages.node] interpreter.".into(),
         }
     };
     if not_executable {
@@ -996,7 +978,7 @@ fn set_node_interpreter_command(
             )
         });
     }
-    let level = if conflicts || not_executable {
+    let level = if not_executable || conflicts {
         NotificationLevel::Warning
     } else {
         NotificationLevel::Info
@@ -1013,6 +995,81 @@ fn set_node_interpreter_command(
     let _ = vetur.refresh(Some(ctx));
     host::refresh_view(VIEW);
     Ok(Some(body))
+}
+
+/// The file dialog for picking a `vue-language-server` executable.
+fn vue_language_server_dialog() -> FileDialog {
+    FileDialog {
+        save: false,
+        name: None,
+        filters: vec![FileFilter {
+            name: "vue-language-server".into(),
+            extensions: vec!["cmd".into(), "exe".into(), "sh".into(), "".into()],
+        }],
+    }
+}
+
+/// The file dialog for picking a `node` executable.
+fn node_dialog() -> FileDialog {
+    FileDialog {
+        save: false,
+        name: None,
+        filters: vec![FileFilter {
+            name: "node".into(),
+            extensions: vec!["exe".into(), "".into()],
+        }],
+    }
+}
+
+/// Opens the OS file dialog directly and writes the chosen vue-language-server
+/// path into `.openidea/settings.toml` (used by the settings page action).
+fn browse_tool_path_command(vetur: &mut Vetur, ctx: &Invocation) -> Result<Option<String>, Error> {
+    let chinese = host::locale().starts_with("zh");
+    let project =
+        current_project(Some(ctx)).ok_or_else(|| Error::NotFound("no open project".into()))?;
+    let chosen = host::pick_file(
+        if chinese {
+            "选择 vue-language-server 可执行文件（不是目录）"
+        } else {
+            "Choose the vue-language-server executable (not a folder)"
+        },
+        &vue_language_server_dialog(),
+    )?;
+    let Some(path) = chosen else {
+        return Ok(None);
+    };
+    let selected = path.trim();
+    if selected.is_empty() {
+        return Ok(None);
+    }
+    apply_tool_path(vetur, ctx, &project, Some(selected), chinese)
+}
+
+/// Opens the OS file dialog directly and writes the chosen node interpreter
+/// into `.openidea/settings.toml` (used by the settings page action).
+fn browse_node_interpreter_command(
+    vetur: &mut Vetur,
+    ctx: &Invocation,
+) -> Result<Option<String>, Error> {
+    let chinese = host::locale().starts_with("zh");
+    let project =
+        current_project(Some(ctx)).ok_or_else(|| Error::NotFound("no open project".into()))?;
+    let chosen = host::pick_file(
+        if chinese {
+            "选择 node 可执行文件（不是目录；Windows 为 node.exe，macOS/Linux 为 node）"
+        } else {
+            "Choose the node executable (not a folder; node.exe on Windows, node on macOS/Linux)"
+        },
+        &node_dialog(),
+    )?;
+    let Some(path) = chosen else {
+        return Ok(None);
+    };
+    let selected = path.trim();
+    if selected.is_empty() {
+        return Ok(None);
+    }
+    apply_node_interpreter(vetur, ctx, &project, Some(selected), chinese)
 }
 
 /// Turns a denied write into a message that names the permission to allow.
@@ -1156,6 +1213,8 @@ impl Plugin for Vetur {
             "fix-version" => self.fix_version_command(ctx),
             "set-vue-language-server-path" => set_path_command(self, ctx),
             "set-node-interpreter-path" => set_node_interpreter_command(self, ctx),
+            "browse-vue-language-server-path" => browse_tool_path_command(self, ctx),
+            "browse-node-interpreter-path" => browse_node_interpreter_command(self, ctx),
             "open-permissions" => {
                 host::open_permissions()?;
                 Ok(None)
@@ -1188,20 +1247,6 @@ impl Plugin for Vetur {
     }
 }
 
-fn diagnostic_item(diagnostic: &Diagnostic, parent: Option<&str>) -> TreeItem {
-    let mut item = TreeItem::new(&format!("diag:{}", diagnostic.key), &diagnostic.title)
-        .detail(&diagnostic.detail)
-        .icon(match diagnostic.severity {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-            Severity::Info => "info",
-        });
-    if let Some(parent) = parent {
-        item = item.parent(parent);
-    }
-    item
-}
-
 impl Views for Vetur {
     fn render(
         &mut self,
@@ -1211,24 +1256,27 @@ impl Views for Vetur {
     ) -> Result<View, Error> {
         self.refresh(Some(ctx))?;
         let settings = Settings::load();
-        let mut items = Vec::new();
-        if !self.is_vue2 {
-            items.push(
-                TreeItem::new(
-                    "not-vue2",
-                    if self.chinese {
-                        "当前项目不是 Vue 2 项目"
-                    } else {
-                        "Not a Vue 2 project"
-                    },
-                )
-                .detail(if self.chinese {
-                    "未检测到 vue@2 依赖；高亮与跳转由 OpenIDEA 的 vtsls + vue-language-server 提供。"
-                } else {
-                    "No vue@2 dependency found. Highlighting and navigation come from OpenIDEA's vtsls + vue-language-server."
-                })
-                .icon("info"),
-            );
+        let zh = self.chinese;
+        let sidebar = if !self.is_vue2 {
+            view::Sidebar {
+                chinese: zh,
+                vue2: false,
+                overview_title: String::new(),
+                overview_detail: String::new(),
+                about: String::new(),
+                notes: Vec::new(),
+                config_name: "jsconfig.json".into(),
+                config_ready: true,
+                config_issues: Vec::new(),
+                settings_ready: true,
+                settings_lines: Vec::new(),
+                settings_issues: Vec::new(),
+                vls_path: None,
+                vls_ok: true,
+                node_path: None,
+                node_ok: true,
+                managed_default: None,
+            }
         } else {
             let p = current_project(Some(ctx));
             let files = p.as_ref().map(|p| HostFiles { project: p });
@@ -1249,32 +1297,6 @@ impl Views for Vetur {
                     )
                 })
                 .unwrap_or_default();
-
-            let overview_title = if self.chinese {
-                format!("当前项目 · vue {vue_spec}")
-            } else {
-                format!("Current project · vue {vue_spec}")
-            };
-            items.push(
-                TreeItem::new("overview", &overview_title)
-                    .detail(if self.chinese {
-                        "高亮、补全与跳转由 vtsls + vue-language-server 提供；本插件负责配置适配。点击单条诊断即可修复，或点工具栏一键修复。"
-                    } else {
-                        "Highlighting and navigation come from vtsls + vue-language-server. Activate any issue to fix it, or use Fix All."
-                    })
-                    .icon("info"),
-            );
-            items.push(
-                TreeItem::new("about", if self.chinese { "插件说明" } else { "About" })
-                    .detail(if self.chinese {
-                        "Vue2 只适配配置，不实现语法高亮或跳转。检查项：jsconfig.json / tsconfig.json 的 vueCompilerOptions 与编译选项；.openidea/settings.toml 的 Vue Language Server 版本、vtsls 启用项；以及在插件设置中指定时的 tools.vue-language-server.path 与 [languages.node] interpreter（未设置不检查）。Vue 2 适配 Node 14–18。"
-                    } else {
-                        "Vue2 adapts configuration only; it does not implement highlighting or navigation. It checks jsconfig.json / tsconfig.json (vueCompilerOptions and compiler options), .openidea/settings.toml (Vue Language Server version, vtsls enabled), and — only when configured in the plugin settings — tools.vue-language-server.path and [languages.node] interpreter. Vue 2 targets Node 14–18."
-                    })
-                    .icon("help"),
-            );
-
-            // Section 1: jsconfig.json / tsconfig.json
             let config_diagnostics: Vec<&Diagnostic> = self
                 .diagnostics
                 .iter()
@@ -1285,64 +1307,19 @@ impl Views for Vetur {
                 })
                 .collect();
             let config_name = config.as_ref().map_or("jsconfig.json", |c| c.name);
-            let config_summary = if config_issues_empty(&config_diagnostics) {
-                if self.chinese {
-                    format!("✓ {config_name} 已适配")
-                } else {
-                    format!("✓ {config_name} is ready")
-                }
-            } else if self.chinese {
-                format!("✗ {config_name}：{} 项需调整", config_diagnostics.len())
-            } else {
-                format!("✗ {config_name}: {} issue(s)", config_diagnostics.len())
-            };
-            items.push(
-                TreeItem::new("group-config", &config_summary)
-                    .icon(if config_issues_empty(&config_diagnostics) {
-                        "check"
-                    } else {
-                        "warning"
-                    })
-                    .expandable(true),
-            );
-            for d in &config_diagnostics {
-                items.push(diagnostic_item(d, Some("group-config")));
-            }
-            if self.chinese {
-                items.push(
-                    TreeItem::new("hint-config", "点击单条问题可单独修复，不影响其它配置")
-                        .parent("group-config")
-                        .icon("info"),
-                );
-            } else {
-                items.push(
-                    TreeItem::new("hint-config", "Activate an issue to fix only that setting")
-                        .parent("group-config")
-                        .icon("info"),
-                );
-            }
-
-            // Section 2: .openidea/settings.toml, with exact current value lines
-            let settings_summary = if ide_issues.is_empty() {
-                if self.chinese {
-                    "✓ .openidea/settings.toml 已配置".to_owned()
-                } else {
-                    "✓ .openidea/settings.toml is ready".to_owned()
-                }
-            } else if self.chinese {
-                format!("✗ .openidea/settings.toml：{} 项需补充", ide_issues.len())
-            } else {
-                format!("✗ .openidea/settings.toml: {} issue(s)", ide_issues.len())
-            };
-            items.push(
-                TreeItem::new("group-ide-settings", &settings_summary)
-                    .icon(if ide_issues.is_empty() {
-                        "check"
-                    } else {
-                        "warning"
-                    })
-                    .expandable(true),
-            );
+            let config_ready = config_issues_empty(&config_diagnostics);
+            let notes: Vec<view::Issue> = self
+                .diagnostics
+                .iter()
+                .filter(|d| d.key.starts_with("vue-ls-") || d.key == "vue-2-6")
+                .map(issue_from_diagnostic)
+                .collect();
+            let root = p.as_ref().map(project_root).unwrap_or_default();
+            let managed = settings.managed_path(&root);
+            let doc = ide_settings::TomlDoc::parse(&ide_text);
+            let vls_path = doc.value("tools.vue-language-server", "path");
+            let node_path = doc.value("languages.node", "interpreter");
+            let mut settings_lines: Vec<view::StatusLine> = Vec::new();
             for (section, key, expected) in [
                 (
                     "toolDownloads",
@@ -1351,196 +1328,92 @@ impl Views for Vetur {
                 ),
                 ("languageServers.vtsls", "enabled", "true"),
             ] {
-                let line = ide_settings::status_line(&ide_text, section, key, expected);
-                items.push(
-                    TreeItem::new(&format!("status:{section}.{key}"), &line)
-                        .parent("group-ide-settings")
-                        .icon(if line.starts_with('✓') {
-                            "check"
-                        } else {
-                            "warning"
-                        }),
-                );
+                let text = ide_settings::status_line(&ide_text, section, key, expected);
+                let ok = text.starts_with('✓');
+                settings_lines.push(view::StatusLine { text, ok });
             }
-            for issue in &ide_issues {
-                let (title, detail) = issue.describe(self.chinese);
-                items.push(
-                    TreeItem::new(&format!("diag:{}", issue.key()), &title)
-                        .parent("group-ide-settings")
-                        .detail(&detail)
-                        .icon("error"),
-                );
-            }
-            // The remaining two settings are only checked when the plugin
-            // settings name a target; otherwise the project value is left alone.
-            let doc = ide_settings::TomlDoc::parse(&ide_text);
-            let opted_in = settings.configured_tool_path().is_some()
-                || settings.configured_node_interpreter().is_some();
-            if let Some(configured) = settings.configured_tool_path() {
-                let actual = doc.value("tools.vue-language-server", "path");
-                let ok = actual.as_deref() == Some(configured);
-                let line = format!(
-                    "[tools.vue-language-server] path = {}",
-                    actual.as_deref().unwrap_or("(missing)")
-                );
-                let detail = if ok {
-                    "✓ matches plugin setting vueLanguageServerExecutablePath".to_owned()
+            view::Sidebar {
+                chinese: zh,
+                vue2: true,
+                overview_title: if zh {
+                    format!("当前项目 · vue {vue_spec}")
                 } else {
-                    format!("✗ plugin setting vueLanguageServerExecutablePath = {configured}")
-                };
-                items.push(
-                    TreeItem::new("status:tools.vue-language-server.path", &line)
-                        .parent("group-ide-settings")
-                        .detail(&detail)
-                        .icon(if ok { "check" } else { "warning" }),
-                );
-            }
-            if let Some(configured) = settings.configured_node_interpreter() {
-                let actual = doc.value("languages.node", "interpreter");
-                let ok = actual.as_deref() == Some(configured);
-                let line = format!(
-                    "[languages.node] interpreter = {}",
-                    actual.as_deref().unwrap_or("(missing)")
-                );
-                let detail = if ok {
-                    "✓ matches plugin setting nodeInterpreterPath".to_owned()
+                    format!("Current project · vue {vue_spec}")
+                },
+                overview_detail: if zh {
+                    "高亮、补全与跳转由 vtsls + vue-language-server 提供；本插件负责配置适配。"
+                        .into()
                 } else {
-                    format!("✗ plugin setting nodeInterpreterPath = {configured}")
-                };
-                items.push(
-                    TreeItem::new("status:languages.node.interpreter", &line)
-                        .parent("group-ide-settings")
-                        .detail(&detail)
-                        .icon(if ok { "check" } else { "warning" }),
-                );
-            }
-            items.push(
-                TreeItem::new(
-                    "action:set-node-path",
-                    if self.chinese {
-                        "用文件选择器选择 node 可执行文件…"
-                    } else {
-                        "Choose the node executable with the file dialog…"
-                    },
-                )
-                .parent("group-ide-settings")
-                .detail(if self.chinese {
-                    "要选到可执行文件本身：Windows 为 node.exe，macOS/Linux 为 bin/node；写入 [languages.node] interpreter，Vue 2 适配 Node 14–18"
+                    "Highlighting and navigation come from vtsls + vue-language-server; this plugin adapts the configuration.".into()
+                },
+                about: if zh {
+                    "Vue2插件不实现语法高亮，主要负责配置适配：检查 jsconfig.json / tsconfig.json 的 vueCompilerOptions 与编译选项；.openidea/settings.toml 的 Vue Language Server 版本、vtsls 启用项，以及下方「路径设置」里的可执行文件路径。模板跳转：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持，插件提供一定程度的跳转支持（可在插件设置 templateNavigation 关闭）。Vue 2 适配 Node 14–18。".into()
                 } else {
-                    "Pick the executable file itself: node.exe on Windows, bin/node on macOS/Linux; writes [languages.node] interpreter; Vue 2 targets Node 14–18"
-                })
-                .icon("file-config"),
-            );
-            if !opted_in {
-                items.push(
-                    TreeItem::new(
-                        "hint-optional-settings",
-                        if self.chinese {
-                            "插件设置未指定 path / Node 解释器，因此不检查这两项"
-                        } else {
-                            "No path / Node interpreter set in the plugin settings, so those are not checked"
-                        },
-                    )
-                    .parent("group-ide-settings")
-                    .detail(if self.chinese {
-                        "在 Settings › Plugins 的 Vue2 设置页填写 vueLanguageServerExecutablePath / nodeInterpreterPath 后，插件会按设置值检查并补全 .openidea/settings.toml。Vue 2 适配 Node 14–18。"
-                    } else {
-                        "Fill vueLanguageServerExecutablePath / nodeInterpreterPath on the Vue2 plugin settings page and these get checked and written into .openidea/settings.toml. Vue 2 targets Node 14–18."
+                    "Vue2 does not implement highlighting; it mainly adapts the configuration: jsconfig.json / tsconfig.json (vueCompilerOptions and compiler options), .openidea/settings.toml (Vue Language Server version, vtsls enabled) and the executable paths below. Template navigation: because the related LSP integration can have issues, method go-to-definition may not be supported; the plugin provides a degree of navigation support (turn it off with the templateNavigation setting). Vue 2 targets Node 14–18.".into()
+                },
+                notes,
+                config_name: config_name.to_owned(),
+                config_ready,
+                config_issues: config_diagnostics
+                    .iter()
+                    .map(|d| issue_from_diagnostic(d))
+                    .collect(),
+                settings_ready: ide_issues.is_empty(),
+                settings_lines,
+                settings_issues: ide_issues
+                    .iter()
+                    .map(|issue| {
+                        let (title, detail) = issue.describe(zh);
+                        view::Issue {
+                            key: issue.key().into(),
+                            title,
+                            detail,
+                            severity: if issue.is_error() { "error" } else { "warning" },
+                            fixable: true,
+                        }
                     })
-                    .icon("info"),
-                );
+                    .collect(),
+                vls_path: vls_path.clone(),
+                vls_ok: vls_path.as_deref().is_some_and(ide_settings::tool_path_ok),
+                node_path: node_path.clone(),
+                node_ok: node_path.as_deref().is_some_and(runtime::looks_like_node),
+                managed_default: managed,
             }
-
-            // Section 3: server version & other guidance
-            let other: Vec<&Diagnostic> = self
-                .diagnostics
-                .iter()
-                .filter(|d| d.key.starts_with("vue-ls-") || d.key == "vue-2-6")
-                .collect();
-            if !other.is_empty() {
-                items.push(
-                    TreeItem::new(
-                        "group-version",
-                        if self.chinese {
-                            "Vue Language Server 版本与提示"
-                        } else {
-                            "Vue Language Server version & notes"
-                        },
-                    )
-                    .icon("info")
-                    .expandable(true),
-                );
-                for d in other {
-                    items.push(diagnostic_item(d, Some("group-version")));
-                }
-            }
-
-            // Section 4: runtime executable path
-            let root = p.as_ref().map(project_root).unwrap_or_default();
-            let managed = settings.managed_path(&root);
-            let current_path =
-                ide_settings::TomlDoc::parse(&ide_text).value("tools.vue-language-server", "path");
-            let runtime_title = if self.chinese {
-                "Vue Language Server 运行文件（路径设置）"
-            } else {
-                "Vue Language Server runtime (executable path)"
-            };
-            items.push(
-                TreeItem::new("group-runtime", runtime_title)
-                    .icon("package")
-                    .expandable(true),
-            );
-            let path_label = if self.chinese {
-                "选择 vue-language-server 可执行文件（文件选择器 / 跨平台候选 / 自动）"
-            } else {
-                "Choose the vue-language-server executable (file dialog / cross-platform / auto)"
-            };
-            let path_detail = match (&current_path, &managed) {
-                (Some(path), Some(default)) => format!(
-                    "{} 当前 path = {path}；托管默认 = {default}",
-                    if self.chinese {
-                        "当前："
-                    } else {
-                        "Current: "
-                    }
-                ),
-                (Some(path), None) => format!("path = {path}"),
-                (None, Some(default)) => format!(
-                    "{}；托管默认 = {default}",
-                    if self.chinese {
-                        "未覆盖，由 IDE 自动解析"
-                    } else {
-                        "not overridden; IDE resolves automatically"
-                    }
-                ),
-                (None, None) => {
-                    if self.chinese {
-                        "未覆盖，由 IDE 自动解析".into()
-                    } else {
-                        "not overridden; IDE resolves automatically".into()
-                    }
-                }
-            };
-            items.push(
-                TreeItem::new("action:set-path", path_label)
-                    .parent("group-runtime")
-                    .detail(&path_detail)
-                    .icon("file-config"),
-            );
-        }
+        };
+        let html = view::page(&sidebar);
         let status = if self.is_vue2 {
             let (errors, warnings) = diagnostics::counts(&self.diagnostics);
             format!("Vue 2 · {errors} errors · {warnings} warnings")
         } else {
             "Vue 2 not detected".into()
         };
-        Ok(View::new(Body::Tree(items))
-            .button(Button::new("diagnose", "Refresh").icon("refresh"))
-            .button(Button::new("fix-jsconfig", "Fix jsconfig").icon("edit"))
-            .button(Button::new("fix-settings", "Fix Settings").icon("sliders"))
-            .button(Button::new("fix-all", "Fix All").icon("bulb-fix"))
-            .button(Button::new("set-vue-language-server-path", "Set Path").icon("file-config"))
-            .button(Button::new("copy-settings-snippet", "Copy TOML").icon("copy"))
+        let enabled = self.is_vue2;
+        Ok(View::new(Body::Html(html))
+            .button(
+                Button::new("diagnose", "Refresh")
+                    .icon("refresh")
+                    .enabled(enabled),
+            )
+            .button(
+                Button::new("fix-jsconfig", "Fix jsconfig")
+                    .icon("edit")
+                    .enabled(enabled),
+            )
+            .button(
+                Button::new("fix-settings", "Fix Settings")
+                    .icon("sliders")
+                    .enabled(enabled),
+            )
+            .button(
+                Button::new("fix-all", "Fix All")
+                    .icon("bulb-fix")
+                    .enabled(enabled),
+            )
+            .button(
+                Button::new("copy-settings-snippet", "Copy TOML")
+                    .icon("copy")
+                    .enabled(enabled),
+            )
             .status(&status))
     }
 
@@ -1549,18 +1422,8 @@ impl Views for Vetur {
             ViewEvent::Button(id) => {
                 self.run_command(&id, ctx, None)?;
             }
-            ViewEvent::Activate(key) | ViewEvent::Select(key) => {
-                if let Some(issue_key) = key.strip_prefix("diag:") {
-                    if issue_key.starts_with("vue-ls-") {
-                        self.run_command("fix-version", ctx, None)?;
-                    } else {
-                        self.run_command("fix-issue", ctx, Some(issue_key))?;
-                    }
-                } else if key == "action:set-path" {
-                    self.run_command("set-vue-language-server-path", ctx, None)?;
-                } else if key == "action:set-node-path" {
-                    self.run_command("set-node-interpreter-path", ctx, None)?;
-                }
+            ViewEvent::Message(text) => {
+                handle_view_message(self, &text, ctx)?;
             }
             _ => return Ok(()),
         }
@@ -1569,6 +1432,82 @@ impl Views for Vetur {
     }
 }
 
+fn issue_from_diagnostic(diagnostic: &Diagnostic) -> view::Issue {
+    view::Issue {
+        key: diagnostic.key.clone(),
+        title: diagnostic.title.clone(),
+        detail: diagnostic.detail.clone(),
+        severity: match diagnostic.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+            Severity::Info => "info",
+        },
+        fixable: diagnostic.action.is_some(),
+    }
+}
+
+/// Commands the HTML page may run (`{op: "command", id: …}`).
+const PAGE_COMMANDS: &[&str] = &[
+    "fix-all",
+    "fix-jsconfig",
+    "fix-settings",
+    "copy-settings-snippet",
+    "open-settings",
+    "diagnose",
+];
+
+/// Handles a message posted by the side bar page.
+fn handle_view_message(vetur: &mut Vetur, text: &str, ctx: &Invocation) -> Result<(), Error> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Ok(());
+    };
+    let field = |name: &str| value.get(name).and_then(serde_json::Value::as_str);
+    match field("op") {
+        Some("command") => {
+            if let Some(id) = field("id")
+                && PAGE_COMMANDS.contains(&id)
+            {
+                let _ = vetur.run_command(id, ctx, None)?;
+            }
+        }
+        Some("fix-issue") => {
+            if let Some(key) = field("key") {
+                if key.starts_with("vue-ls-") {
+                    let _ = vetur.run_command("fix-version", ctx, None)?;
+                } else {
+                    let _ = vetur.run_command("fix-issue", ctx, Some(key))?;
+                }
+            }
+        }
+        Some("browse") => {
+            let id = match field("which") {
+                Some("vls") => "browse-vue-language-server-path",
+                Some("node") => "browse-node-interpreter-path",
+                _ => return Ok(()),
+            };
+            let _ = vetur.run_command(id, ctx, None)?;
+        }
+        Some("set-path") => {
+            let which = field("which").unwrap_or_default();
+            let value = field("value").unwrap_or_default();
+            let selected = Some(str::trim(value)).filter(|v| !v.is_empty());
+            let chinese = host::locale().starts_with("zh");
+            let project = current_project(Some(ctx))
+                .ok_or_else(|| Error::NotFound("no open project".into()))?;
+            match which {
+                "vls" => {
+                    let _ = apply_tool_path(vetur, ctx, &project, selected, chinese)?;
+                }
+                "node" => {
+                    let _ = apply_node_interpreter(vetur, ctx, &project, selected, chinese)?;
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
 fn config_issues_empty(issues: &[&Diagnostic]) -> bool {
     issues.is_empty()
 }
@@ -1681,24 +1620,14 @@ mod tests {
     }
 
     #[test]
-    fn fix_settings_writes_the_path_from_the_plugin_setting() {
+    fn fix_settings_removes_an_invalid_tool_path() {
         let host = MockHost::install().with_capabilities(GRANTED);
         host.set_project_root(Some("/project"));
         host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
         host.add_file(
             ide_settings::SETTINGS_PATH,
-            "[toolDownloads]
-vueLanguageServerVersion = \"3.0.11\"
-
-[languageServers.vtsls]
-enabled = true
-
-[tools.vue-language-server]
-path = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-language-server.cmd\"
-",
+            "[toolDownloads]\nvueLanguageServerVersion = \"3.0.11\"\n\n[languageServers.vtsls]\nenabled = true\n\n[tools.vue-language-server]\npath = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-language-server.cmd\"\n",
         );
-        let wanted = "C:/tools/vue-language-server-versions/3.0.11/node_modules/.bin/vue-language-server.cmd";
-        host.set_setting("vueLanguageServerExecutablePath", &format!("\"{wanted}\""));
         let invocation = host.invocation();
         let mut plugin = Vetur::default();
         plugin
@@ -1708,33 +1637,27 @@ path = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-langu
             .unwrap()
             .read_file(ide_settings::SETTINGS_PATH)
             .unwrap();
-        assert!(patched.contains(wanted), "{patched}");
-        let expected = ide_settings::Expected {
-            tool_path: Some(wanted),
-            ..ide_settings::Expected::new(ide_settings::DEFAULT_VUE_LS_VERSION)
-        };
         assert!(
-            ide_settings::analyze(&patched, &expected).is_empty(),
+            !patched.contains("[tools.vue-language-server]"),
+            "the invalid path is removed: {patched}"
+        );
+        assert!(
+            ide_settings::analyze(
+                &patched,
+                &ide_settings::Expected::new(ide_settings::DEFAULT_VUE_LS_VERSION)
+            )
+            .is_empty(),
             "{patched}"
         );
     }
-
     #[test]
-    fn fix_settings_leaves_the_tool_path_alone_when_not_configured() {
+    fn fix_settings_keeps_a_valid_tool_path() {
         let host = MockHost::install().with_capabilities(GRANTED);
         host.set_project_root(Some("/project"));
         host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
         host.add_file(
             ide_settings::SETTINGS_PATH,
-            "[toolDownloads]
-vueLanguageServerVersion = \"3.0.11\"
-
-[languageServers.vtsls]
-enabled = true
-
-[tools.vue-language-server]
-path = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-language-server.cmd\"
-",
+            "[toolDownloads]\nvueLanguageServerVersion = \"3.0.11\"\n\n[languageServers.vtsls]\nenabled = true\n\n[tools.vue-language-server]\npath = \"C:/tools/vue-language-server-versions/3.0.11/node_modules/.bin/vue-language-server.cmd\"\n",
         );
         let invocation = host.invocation();
         let mut plugin = Vetur::default();
@@ -1746,11 +1669,10 @@ path = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-langu
             .read_file(ide_settings::SETTINGS_PATH)
             .unwrap();
         assert!(
-            patched.contains("vue-language-server-versions/3.2.0"),
-            "the path is not touched when the plugin setting is empty: {patched}"
+            patched.contains("vue-language-server-versions/3.0.11"),
+            "a valid path is untouched: {patched}"
         );
     }
-
     #[test]
     fn fix_all_repairs_config_and_project_settings() {
         let host = MockHost::install().with_capabilities(GRANTED);
@@ -1773,7 +1695,7 @@ path = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-langu
                 .unwrap()
                 .value
                 .value,
-            serde_json::json!({"target": 2, "experimentalCompatMode": 2}),
+            serde_json::json!({"target": 2}),
             "{config}"
         );
         assert!(
@@ -1833,28 +1755,77 @@ path = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-langu
     }
 
     #[test]
-    fn render_shows_diagnostics_and_actions() {
+    fn render_shows_the_sections_and_path_inputs() {
         let host = MockHost::install();
         host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
         host.add_file("jsconfig.json", r#"{"compilerOptions": {}}"#);
         let invocation = host.invocation();
         let mut plugin = Vetur::default();
         let view = plugin.render(VIEW, None, &invocation).unwrap();
-        assert_eq!(view.toolbar.len(), 6);
-        let Body::Tree(items) = view.body else {
-            panic!("expected a tree")
+        assert_eq!(view.toolbar.len(), 5);
+        assert!(
+            !view
+                .toolbar
+                .iter()
+                .any(|b| b.id == "set-vue-language-server-path"),
+            "the path picker lives in the page, not the toolbar"
+        );
+        let Body::Html(html) = view.body else {
+            panic!("expected an html body")
         };
-        assert!(items.iter().any(|i| i.key == "group-config"));
-        assert!(items.iter().any(|i| i.key == "group-ide-settings"));
-        assert!(items.iter().any(|i| i.key == "group-runtime"));
-        assert!(items.iter().any(|i| i.key == "action:set-path"));
-        assert!(items.iter().any(|i| i.key == "action:set-node-path"));
-        assert!(items.iter().any(|i| i.key == "diag:strict-function-types"));
-        assert!(items.iter().any(|i| i.key == "diag:settings-vue-version"));
+        for heading in ["Info", "Configuration", "Executable paths", "Actions"] {
+            assert!(html.contains(&format!("<h3>{heading}</h3>")), "{heading}");
+        }
+        assert!(html.contains("data-issue=\"strict-function-types\""));
+        assert!(html.contains("data-issue=\"settings-vue-version\""));
+        for cmd in [
+            "fix-all",
+            "fix-jsconfig",
+            "fix-settings",
+            "copy-settings-snippet",
+            "open-settings",
+        ] {
+            assert!(html.contains(&format!("data-cmd=\"{cmd}\"")), "{cmd}");
+        }
+        assert!(html.contains("data-browse=\"vls\""));
+        assert!(html.contains("data-browse=\"node\""));
+        assert!(html.contains("openidea.postMessage"));
+    }
+    #[test]
+    fn non_vue_two_project_disables_the_toolbar_and_has_no_stack_hint() {
+        let host = MockHost::install();
+        host.add_file(
+            "package.json",
+            r#"{"dependencies": {"spring-boot": "3.0.0"}}"#,
+        );
+        let invocation = host.invocation();
+        let mut plugin = Vetur::default();
+        let view = plugin.render(VIEW, None, &invocation).unwrap();
+        assert!(!plugin.is_vue2);
+        assert!(
+            view.toolbar.iter().all(|b| !b.enabled),
+            "every button is disabled for a non-Vue-2 project: {:?}",
+            view.toolbar
+        );
+        let Body::Html(html) = view.body else {
+            panic!("expected an html body")
+        };
+        assert!(html.contains("Not a Vue 2 project"), "{html}");
+        assert!(!html.contains("<h3>Configuration</h3>"), "{html}");
+        assert!(!html.contains("data-cmd=\""), "{html}");
+    }
+    #[test]
+    fn vue_two_project_enables_the_toolbar() {
+        let host = MockHost::install();
+        host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        let invocation = host.invocation();
+        let mut plugin = Vetur::default();
+        let view = plugin.render(VIEW, None, &invocation).unwrap();
+        assert!(view.toolbar.iter().all(|b| b.enabled), "{:?}", view.toolbar);
     }
 
     #[test]
-    fn activating_a_diagnostic_fixes_only_that_issue() {
+    fn a_page_command_message_runs_its_command() {
         let host = MockHost::install().with_capabilities(GRANTED);
         host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
         host.add_file(
@@ -1867,7 +1838,96 @@ path = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-langu
         plugin
             .handle(
                 VIEW,
-                ViewEvent::Activate("diag:settings-vtsls".into()),
+                ViewEvent::Message(r#"{"op":"command","id":"fix-jsconfig"}"#.into()),
+                &invocation,
+            )
+            .unwrap();
+        let patched = host::invoking_project()
+            .unwrap()
+            .read_file("jsconfig.json")
+            .unwrap();
+        assert!(patched.contains("strictFunctionTypes"), "{patched}");
+    }
+
+    #[test]
+    fn a_page_set_path_message_writes_the_path_and_echoes_it() {
+        let host = MockHost::install().with_capabilities(GRANTED);
+        host.set_project_root(Some("/project"));
+        host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file(ide_settings::SETTINGS_PATH, &healthy_settings());
+        let invocation = host.invocation();
+        let mut plugin = Vetur::default();
+        let picked = "C:/Program Files/nodejs/node.exe";
+        plugin
+            .handle(
+                VIEW,
+                ViewEvent::Message(format!(
+                    r#"{{"op":"set-path","which":"node","value":"{picked}"}}"#
+                )),
+                &invocation,
+            )
+            .unwrap();
+        let settings = host::invoking_project()
+            .unwrap()
+            .read_file(ide_settings::SETTINGS_PATH)
+            .unwrap();
+        assert!(
+            settings.contains(&format!(r#"interpreter = "{picked}""#)),
+            "{settings}"
+        );
+        // The re-rendered page carries the value in the input (echo).
+        let view = plugin.render(VIEW, None, &invocation).unwrap();
+        let Body::Html(html) = view.body else {
+            panic!("expected an html body")
+        };
+        assert!(html.contains(&format!(r#"value="{picked}""#)), "{html}");
+    }
+
+    #[test]
+    fn a_page_browse_message_opens_the_file_dialog() {
+        let host = MockHost::install().with_capabilities(GRANTED);
+        host.set_project_root(Some("/project"));
+        host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file(ide_settings::SETTINGS_PATH, &healthy_settings());
+        host.answer_next_prompt(Some(&["C:/tools/vue-language-server.cmd"]));
+        let invocation = host.invocation();
+        let mut plugin = Vetur::default();
+        plugin
+            .handle(
+                VIEW,
+                ViewEvent::Message(r#"{"op":"browse","which":"vls"}"#.into()),
+                &invocation,
+            )
+            .unwrap();
+        let settings = host::invoking_project()
+            .unwrap()
+            .read_file(ide_settings::SETTINGS_PATH)
+            .unwrap();
+        assert!(settings.contains("vue-language-server.cmd"), "{settings}");
+        let view = plugin.render(VIEW, None, &invocation).unwrap();
+        let Body::Html(html) = view.body else {
+            panic!("expected an html body")
+        };
+        assert!(
+            html.contains(r#"value="C:/tools/vue-language-server.cmd""#),
+            "{html}"
+        );
+    }
+    #[test]
+    fn a_page_fix_issue_message_fixes_only_that_issue() {
+        let host = MockHost::install().with_capabilities(GRANTED);
+        host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file(
+            "jsconfig.json",
+            r#"{"compilerOptions": {}, "include": ["src/**/*"]}"#,
+        );
+        host.add_file(ide_settings::SETTINGS_PATH, &healthy_settings());
+        let invocation = host.invocation();
+        let mut plugin = Vetur::default();
+        plugin
+            .handle(
+                VIEW,
+                ViewEvent::Message(r#"{"op":"fix-issue","key":"settings-vtsls"}"#.into()),
                 &invocation,
             )
             .unwrap();
@@ -1884,7 +1944,6 @@ path = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-langu
                 .contains("strictFunctionTypes")
         );
     }
-
     #[test]
     fn set_path_command_writes_cross_platform_managed_candidate() {
         let host = MockHost::install().with_capabilities(GRANTED);
@@ -1912,6 +1971,51 @@ path = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-langu
             .is_empty(),
             "{settings}"
         );
+    }
+
+    #[test]
+    fn browse_vue_language_server_command_writes_the_picked_file() {
+        let host = MockHost::install().with_capabilities(GRANTED);
+        host.set_project_root(Some("/project"));
+        host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file(ide_settings::SETTINGS_PATH, &healthy_settings());
+        host.answer_next_prompt(Some(&["C:/tools/vue-language-server.cmd"]));
+        let invocation = host.invocation();
+        let mut plugin = Vetur::default();
+        plugin
+            .run_command("browse-vue-language-server-path", &invocation, None)
+            .unwrap();
+        let settings = host::invoking_project()
+            .unwrap()
+            .read_file(ide_settings::SETTINGS_PATH)
+            .unwrap();
+        assert!(
+            settings.contains(r#"path = "C:/tools/vue-language-server.cmd""#),
+            "{settings}"
+        );
+    }
+
+    #[test]
+    fn browse_node_interpreter_command_writes_the_picked_file() {
+        let host = MockHost::install().with_capabilities(GRANTED);
+        host.set_project_root(Some("/project"));
+        host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file(ide_settings::SETTINGS_PATH, &healthy_settings());
+        host.answer_next_prompt(Some(&["C:/node-v16/node.exe"]));
+        let invocation = host.invocation();
+        let mut plugin = Vetur::default();
+        plugin
+            .run_command("browse-node-interpreter-path", &invocation, None)
+            .unwrap();
+        let settings = host::invoking_project()
+            .unwrap()
+            .read_file(ide_settings::SETTINGS_PATH)
+            .unwrap();
+        assert!(
+            settings.contains(r#"interpreter = "C:/node-v16/node.exe""#),
+            "{settings}"
+        );
+        assert!(settings.contains(r#"packageManager = "npm""#), "{settings}");
     }
 
     #[test]
@@ -1979,7 +2083,9 @@ path = \"C:/tools/vue-language-server-versions/3.2.0/node_modules/.bin/vue-langu
             .read_file(ide_settings::SETTINGS_PATH)
             .unwrap();
         assert!(
-            !settings.contains("[tools.vue-language-server]"),
+            !settings
+                .lines()
+                .any(|line| line.trim() == "[tools.vue-language-server]"),
             "{settings}"
         );
         assert!(

@@ -143,15 +143,15 @@ fn fix_title(issue: &ConfigIssue, chinese: bool) -> String {
             "添加 baseUrl 与 paths[\"@/*\"] → src/*",
         ),
         ConfigIssue::VueCompilerOptions { expected, .. } => {
-            if expected.get("experimentalCompatMode").is_some() {
-                (
-                    "Set vueCompilerOptions to target 2 + experimentalCompatMode 2",
-                    "设置 vueCompilerOptions 为 target 2 + experimentalCompatMode 2",
-                )
-            } else {
+            if expected.get("target").and_then(|t| t.as_f64()) == Some(2.7) {
                 (
                     "Set vueCompilerOptions.target = 2.7",
                     "设置 vueCompilerOptions.target = 2.7",
+                )
+            } else {
+                (
+                    "Set vueCompilerOptions.target = 2",
+                    "设置 vueCompilerOptions.target = 2",
                 )
             }
         }
@@ -195,13 +195,13 @@ fn ide_fix_title(issue: &IdeIssue, chinese: bool) -> String {
             "Set [languageServers.vtsls] enabled = true".into(),
             "设置 [languageServers.vtsls] enabled = true".into(),
         ),
-        IdeIssue::ToolPath { expected, .. } => (
-            format!("Set tools.vue-language-server.path = {expected}"),
-            format!("设置 tools.vue-language-server.path = {expected}"),
+        IdeIssue::ToolPath { .. } => (
+            "Remove the invalid tools.vue-language-server.path".into(),
+            "移除无效的 tools.vue-language-server.path".into(),
         ),
-        IdeIssue::NodeInterpreter { expected, .. } => (
-            format!("Set [languages.node] interpreter = {expected}"),
-            format!("设置 [languages.node] interpreter = {expected}"),
+        IdeIssue::NodeInterpreter { .. } => (
+            "Remove the invalid [languages.node] interpreter".into(),
+            "移除无效的 [languages.node] interpreter".into(),
         ),
     };
     if chinese { zh } else { en }
@@ -262,9 +262,12 @@ impl DiagnosticsProvider for crate::Vetur {
 }
 
 impl Providers for crate::Vetur {
-    /// Fallback template -> script navigation in `.vue` files (merged with the
-    /// language server's results by the host).
+    /// Template -> script navigation in `.vue` files (merged with the language
+    /// server's results by the host).
     fn definition(&mut self, doc: &Document, at: Position) -> Vec<Location> {
+        if !crate::Settings::load().template_navigation {
+            return Vec::new();
+        }
         crate::vue_nav::definition(&doc.path, &doc.text, at)
     }
 
@@ -573,6 +576,30 @@ mod tests {
         let patched = &actions[0].edits[0].1[0].text;
         assert!(patched.contains("vueLanguageServerVersion = \"3.0.11\""));
         assert!(!patched.contains("vueLanguageServerVersion = \"latest\""));
+    }
+
+    #[test]
+    fn template_navigation_setting_gates_the_definition_provider() {
+        let host = host_with_vue_two();
+        let sfc = "<template><button @click=\"showPicture\">x</button></template>
+<script>export default { methods: { showPicture() {} } };</script>";
+        let doc = Document {
+            path: "/project/src/App.vue".into(),
+            language: "vue".into(),
+            version: 1,
+            text: sfc.into(),
+        };
+        let at = {
+            let start = sfc.find("showPicture").unwrap() + 3;
+            text::position(sfc, start)
+        };
+        let mut plugin = crate::Vetur::default();
+        // Default: enabled.
+        assert_eq!(plugin.definition(&doc, at).len(), 1);
+
+        // Disabled by the setting.
+        host.set_setting("templateNavigation", "false");
+        assert!(plugin.definition(&doc, at).is_empty());
     }
 
     #[test]

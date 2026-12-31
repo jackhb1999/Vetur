@@ -27,13 +27,13 @@ impl VueProject {
     /// The `vueCompilerOptions` block `@vue/language-tools` needs for this Vue 2 version.
     ///
     /// Vue 2.7 ships its own type definitions and only needs `target: 2.7`; older
-    /// Vue 2 releases need `target: 2` plus `experimentalCompatMode: 2` for the
-    /// composition API shim.
+    /// Vue 2 releases need `target: 2`. `experimentalCompatMode: 2` is accepted on
+    /// older releases but optional, so it is neither required nor added.
     pub fn vue_compiler_options(&self) -> Value {
         if self.minor >= 7 {
             json!({"target": 2.7})
         } else {
-            json!({"target": 2, "experimentalCompatMode": 2})
+            json!({"target": 2})
         }
     }
 }
@@ -131,7 +131,7 @@ pub fn parse_major_minor(version: &str) -> Option<(u32, u32)> {
 
 /// Infers a Vue version from an npm range in `package.json` when `node_modules`
 /// is not installed: `^2.6.14` / `~2.6.0` / `>=2.6.0 <3` / `2.6.x` → `2.6`,
-/// which decides whether `vueCompilerOptions` needs `experimentalCompatMode`.
+/// which decides whether `vueCompilerOptions.target` is 2 or 2.7.
 /// Ranges without a minor (`2`, `2.x`, `2 || 3`) return `None` so detection can
 /// fall back to the 2.7 default (the line Volar 3.0.x serves).
 fn inferred_version(spec: &str) -> Option<String> {
@@ -332,8 +332,8 @@ mod tests {
         assert_eq!(six.minor, 6, "expected a Vue 2.6 project");
         assert_eq!(
             six.vue_compiler_options(),
-            json!({"target": 2, "experimentalCompatMode": 2}),
-            "older Vue 2 needs target: 2 and experimentalCompatMode: 2"
+            json!({"target": 2}),
+            "older Vue 2 needs target: 2; experimentalCompatMode is optional"
         );
 
         // Real projects normally use ranges, not pinned versions.
@@ -354,7 +354,7 @@ mod tests {
             assert_eq!(project.minor, 6, "{spec}");
             assert_eq!(
                 project.vue_compiler_options(),
-                json!({"target": 2, "experimentalCompatMode": 2}),
+                json!({"target": 2}),
                 "{spec}"
             );
         }

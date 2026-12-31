@@ -91,7 +91,7 @@ pub fn diagnose(
                 key: "vue-ls-version-guide".into(),
                 severity: Severity::Info,
                 title: if chinese {
-                    format!("Vue 2 建议将 Vue Language Server 固定为 {expected_version}")
+                    format!("Vue2插件建议将 Vue Language Server 固定为 {expected_version}")
                 } else {
                     format!("Pin Vue Language Server to {expected_version} for Vue 2")
                 },
@@ -126,11 +126,11 @@ pub fn diagnose(
             },
             detail: if chinese {
                 "OpenIDEA 的 vtsls + vue-language-server hybrid 模式面向 Vue 2.7；\
-                 建议升级到 vue@2.7，或为旧项目使用 @volar/vue-language-server@1.x。"
+                 建议升级到 vue@2.7。"
                     .into()
             } else {
                 "OpenIDEA's vtsls + vue-language-server hybrid mode targets Vue 2.7. \
-                 Upgrade to vue@2.7, or use @volar/vue-language-server@1.x for older projects."
+                 Upgrade to vue@2.7."
                     .into()
             },
             action: None,
@@ -254,11 +254,7 @@ pub fn describe(
             let target = expected
                 .get("target")
                 .map_or_else(|| "2.7".to_owned(), ToString::to_string);
-            let expected_text = if expected.get("experimentalCompatMode").is_some() {
-                format!("target {target} + experimentalCompatMode 2")
-            } else {
-                format!("target {target}")
-            };
+            let expected_text = format!("target {target}");
             (
                 if *missing {
                     Severity::Warning
@@ -279,14 +275,14 @@ pub fn describe(
                 if chinese {
                     format!(
                         "Vue 2.7 需要在 jsconfig.json / tsconfig.json 顶层声明 \"vueCompilerOptions\": {{\"target\": 2.7}}；\
-                         Vue 2.6 及更旧版本需要 {{\"target\": 2, \"experimentalCompatMode\": 2}}。\
+                         Vue 2.6 及更旧版本需要 {{\"target\": 2}}（experimentalCompatMode 可选，不会自动添加）。\
                          缺失或写成 target: 3 时 @vue/language-tools 会按 Vue 3 解析，模板类型检查与跳转随之失效。\
                          期望 {expected_text}，当前 {actual}。"
                     )
                 } else {
                     format!(
                         "Vue 2.7 needs a top-level \"vueCompilerOptions\": {{\"target\": 2.7}}; \
-                         Vue 2.6 and older need {{\"target\": 2, \"experimentalCompatMode\": 2}}. \
+                         Vue 2.6 and older need {{\"target\": 2}} (experimentalCompatMode is optional and is not added). \
                          Missing (or target: 3) makes @vue/language-tools parse the project as Vue 3, \
                          breaking template type-checking and navigation. Expected {expected_text}, found {actual}."
                     )

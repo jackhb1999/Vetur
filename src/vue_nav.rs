@@ -1,11 +1,11 @@
-//! Fallback Go to Definition inside a Vue single-file component.
+//! Go to Definition inside a Vue single-file component.
 //!
-//! `vtsls` + `vue-language-server` resolve template members only when the project's
-//! type setup is right; this covers the common case where a template expression
-//! (`@click="showPicture"`, `{{ showPicture(item) }}`, `:prop="…"`, `v-if="…"`)
-//! must jump to the matching member in the `<script>` options
-//! (`methods`, `computed`, `watch`, `data`, `props`, `setup`) or to a
-//! `<script setup>` top-level declaration, even when that inference is unavailable.
+//! The related LSP integration can have issues, so method go-to-definition in a
+//! template may not work; this provides a degree of navigation support for the
+//! common case where a template expression (`@click="showPicture"`,
+//! `{{ showPicture(item) }}`, `:prop="…"`, `v-if="…"`) must jump to the matching
+//! member in the `<script>` options (`methods`, `computed`, `watch`, `data`,
+//! `props`, `setup`) or to a `<script setup>` top-level declaration.
 
 use openidea_plugin::{Location, Position, Range, text};
 
