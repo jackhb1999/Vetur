@@ -9,9 +9,8 @@
 //!   (or `~/.local/share/ai.l0ng.openidea/...`)
 //!
 //! A plugin runs inside WASI and does not inherit the host's environment variables,
-//! so these paths are inferred from the project root and can be overridden explicitly
-//! in the Vue2 plugin settings (`vueLanguageServerLocalDataDir`). Forward slashes are
-//! used in generated paths because both `PathBuf` on Windows and TOML accept them.
+//! so these paths are inferred from the project root. Forward slashes are used in
+//! generated paths because both `PathBuf` on Windows and TOML accept them.
 
 pub const IDENTIFIER: &str = "ai.l0ng.openidea";
 pub const RELEASE_DIR: &str = "vue-language-server-versions";
@@ -131,94 +130,6 @@ pub fn infer_platform(project_root: &str) -> Platform {
     Platform::Linux
 }
 
-/// Expands `~`, `%LOCALAPPDATA%`, `%USERPROFILE%`, `$HOME` and `$XDG_DATA_HOME`
-/// in a user-supplied local data directory and normalizes separators to `/`.
-pub fn expand(raw: &str, hints: &EnvHints) -> String {
-    let mut out = raw.trim().replace('\\', "/");
-    if out.is_empty() {
-        return out;
-    }
-    if let Some(home) = &hints.home {
-        if let Some(rest) = out.strip_prefix("~/") {
-            out = join(home, rest);
-        } else if out == "~" {
-            out = home.clone();
-        }
-    }
-    // Expand `%VAR%` (Windows-style) case-insensitively.
-    let mut expanded = String::with_capacity(out.len());
-    let mut chars = out.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '%' {
-            let mut name = String::new();
-            let mut closed = false;
-            for next in chars.by_ref() {
-                if next == '%' {
-                    closed = true;
-                    break;
-                }
-                name.push(next);
-            }
-            if closed && let Some(value) = lookup_var(&name, hints) {
-                expanded.push_str(&value.replace('\\', "/"));
-            } else {
-                expanded.push('%');
-                expanded.push_str(&name);
-                if closed {
-                    expanded.push('%');
-                }
-            }
-        } else if c == '$' {
-            let mut name = String::new();
-            let braced = chars.peek() == Some(&'{');
-            if braced {
-                chars.next();
-            }
-            while let Some(&next) = chars.peek() {
-                if next.is_ascii_alphanumeric() || next == '_' {
-                    name.push(next);
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            if braced && chars.peek() == Some(&'}') {
-                chars.next();
-            }
-            if !name.is_empty()
-                && let Some(value) = lookup_var(&name, hints)
-            {
-                expanded.push_str(&value.replace('\\', "/"));
-            } else {
-                expanded.push('$');
-                if braced {
-                    expanded.push('{');
-                }
-                expanded.push_str(&name);
-                if braced {
-                    expanded.push('}');
-                }
-            }
-        } else {
-            expanded.push(c);
-        }
-    }
-    expanded.trim_end_matches('/').to_owned()
-}
-
-fn lookup_var(name: &str, hints: &EnvHints) -> Option<String> {
-    let key = name.to_ascii_uppercase();
-    match key.as_str() {
-        "HOME" | "USERPROFILE" => hints.home.clone(),
-        "LOCALAPPDATA" => hints
-            .local_app_data
-            .clone()
-            .or_else(|| hints.home.as_ref().map(|h| format!("{h}/AppData/Local"))),
-        "XDG_DATA_HOME" => hints.xdg_data_home.clone(),
-        _ => None,
-    }
-}
-
 fn join(base: &str, rest: &str) -> String {
     let base = base.trim_end_matches('/');
     let rest = rest.trim_start_matches('/');
@@ -227,6 +138,27 @@ fn join(base: &str, rest: &str) -> String {
     } else {
         format!("{base}/{rest}")
     }
+}
+
+/// The file name of a Node interpreter: `node.exe` on Windows, `node` elsewhere.
+pub fn looks_like_node(path: &str) -> bool {
+    let name = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_ascii_lowercase();
+    matches!(name.as_str(), "node" | "node.exe")
+}
+
+/// The file name of a `vue-language-server` executable: `vue-language-server.cmd`
+/// on Windows, `vue-language-server` elsewhere (the npm `.bin` shim).
+pub fn looks_like_vue_language_server(path: &str) -> bool {
+    let name = path
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(path)
+        .to_ascii_lowercase();
+    name.starts_with("vue-language-server")
 }
 
 /// One candidate executable path for a specific platform.
@@ -238,16 +170,8 @@ pub struct PlatformPath {
 }
 
 /// The path OpenIDEA manages for `version` on `platform`.
-pub fn managed_executable(
-    version: &str,
-    local_data_override: Option<&str>,
-    platform: Platform,
-    hints: &EnvHints,
-) -> Option<String> {
-    let root = match local_data_override.map(|v| v.trim()) {
-        Some(raw) if !raw.is_empty() => expand(raw, hints),
-        _ => platform.default_local_data_dir(hints)?,
-    };
+pub fn managed_executable(version: &str, platform: Platform, hints: &EnvHints) -> Option<String> {
+    let root = platform.default_local_data_dir(hints)?;
     if root.is_empty() {
         return None;
     }
@@ -259,11 +183,7 @@ pub fn managed_executable(
 
 /// Candidate paths for the inferred host platform first, followed by the other
 /// platforms so the user can always choose the correct runtime file.
-pub fn candidates(
-    version: &str,
-    local_data_override: Option<&str>,
-    project_root: &str,
-) -> Vec<PlatformPath> {
+pub fn candidates(version: &str, project_root: &str) -> Vec<PlatformPath> {
     let hints = EnvHints::from_project_root(project_root);
     let primary = infer_platform(project_root);
     let mut out = Vec::new();
@@ -276,42 +196,11 @@ pub fn candidates(
         }
         out.push(PlatformPath {
             platform,
-            path: managed_executable(version, local_data_override, platform, &hints),
+            path: managed_executable(version, platform, &hints),
             primary: platform == primary,
         });
     }
     out
-}
-
-/// Human-readable explanation of where the IDE downloads the version's runtime.
-pub fn download_guide(
-    version: &str,
-    local_data_override: Option<&str>,
-    project_root: &str,
-    chinese: bool,
-) -> String {
-    let primary = candidates(version, local_data_override, project_root)
-        .into_iter()
-        .find(|c| c.primary);
-    let example = primary.and_then(|c| c.path).unwrap_or_else(|| {
-        format!(
-            ".../{RELEASE_DIR}/{version}/{BIN_RELATIVE}/{}",
-            EXECUTABLE_WINDOWS
-        )
-    });
-    if chinese {
-        format!(
-            "OpenIDEA 会把 @vue/language-server {version} 下载到应用本地数据目录，\
-             运行文件默认位于：{example}。\
-             可在「Vue2: Download Vue Language Server」中一键下载，或手动打开 IDE 的 Language Servers 页面安装。"
-        )
-    } else {
-        format!(
-            "OpenIDEA downloads @vue/language-server {version} into its local application data \
-             directory; the runtime file defaults to {example}. Use \"Vue2: Download Vue Language \
-             Server\" to install it, or open the IDE's Language Servers page manually."
-        )
-    }
 }
 
 #[cfg(test)]
@@ -331,6 +220,23 @@ mod tests {
     }
 
     #[test]
+    fn recognizes_executable_file_names() {
+        assert!(looks_like_node("C:/Program Files/nodejs/node.exe"));
+        assert!(looks_like_node("/usr/local/bin/node"));
+        assert!(!looks_like_node("C:/Program Files/nodejs"));
+        assert!(!looks_like_node("/usr/local/bin/npm"));
+        assert!(looks_like_vue_language_server(
+            "C:/Users/me/AppData/Local/ai.l0ng.openidea/tools/vue-language-server-versions/3.0.11/node_modules/.bin/vue-language-server.cmd"
+        ));
+        assert!(looks_like_vue_language_server(
+            "/usr/local/bin/vue-language-server"
+        ));
+        assert!(!looks_like_vue_language_server(
+            ".../node_modules/@vue/language-server"
+        ));
+    }
+
+    #[test]
     fn derives_default_local_data_dirs() {
         let win = EnvHints::from_project_root("C:/Users/jackH/Work/Vetur");
         assert_eq!(win.home.as_deref(), Some("C:/Users/jackH"));
@@ -339,7 +245,7 @@ mod tests {
             Some("C:/Users/jackH/AppData/Local/ai.l0ng.openidea")
         );
         assert_eq!(
-            managed_executable("3.0.11", None, Platform::Windows, &win).as_deref(),
+            managed_executable("3.0.11", Platform::Windows, &win).as_deref(),
             Some(
                 "C:/Users/jackH/AppData/Local/ai.l0ng.openidea/tools/vue-language-server-versions/3.0.11/node_modules/.bin/vue-language-server.cmd"
             )
@@ -347,7 +253,7 @@ mod tests {
 
         let mac = EnvHints::from_project_root("/Users/jackH/Work/Vetur");
         assert_eq!(
-            managed_executable("3.0.x", None, Platform::Macos, &mac).as_deref(),
+            managed_executable("3.0.x", Platform::Macos, &mac).as_deref(),
             Some(
                 "/Users/jackH/Library/Application Support/ai.l0ng.openidea/tools/vue-language-server-versions/3.0.x/node_modules/.bin/vue-language-server"
             )
@@ -355,7 +261,7 @@ mod tests {
 
         let linux = EnvHints::from_project_root("/home/jackH/Work/Vetur");
         assert_eq!(
-            managed_executable("3.0.11", None, Platform::Linux, &linux).as_deref(),
+            managed_executable("3.0.11", Platform::Linux, &linux).as_deref(),
             Some(
                 "/home/jackH/.local/share/ai.l0ng.openidea/tools/vue-language-server-versions/3.0.11/node_modules/.bin/vue-language-server"
             )
@@ -363,44 +269,8 @@ mod tests {
     }
 
     #[test]
-    fn expands_custom_local_data_dir_variables() {
-        let win = EnvHints::from_project_root("C:/Users/jackH/Work/Vetur");
-        assert_eq!(expand("C:\\Custom\\OpenIDEA", &win), "C:/Custom/OpenIDEA");
-        assert_eq!(
-            expand("%LOCALAPPDATA%/MyOpenIDEA/", &win),
-            "C:/Users/jackH/AppData/Local/MyOpenIDEA"
-        );
-        assert_eq!(
-            managed_executable(
-                "3.0.11",
-                Some("D:/apps/openidea-data"),
-                Platform::Windows,
-                &win
-            )
-            .as_deref(),
-            Some(
-                "D:/apps/openidea-data/tools/vue-language-server-versions/3.0.11/node_modules/.bin/vue-language-server.cmd"
-            )
-        );
-
-        let linux = EnvHints::from_project_root("/home/jackH/Work/Vetur");
-        assert_eq!(
-            expand("~/.local/share/custom", &linux),
-            "/home/jackH/.local/share/custom"
-        );
-        assert_eq!(
-            expand("$HOME/opt/openidea", &linux),
-            "/home/jackH/opt/openidea"
-        );
-        assert_eq!(
-            expand("${XDG_DATA_HOME}/openidea", &linux),
-            "${XDG_DATA_HOME}/openidea"
-        );
-    }
-
-    #[test]
     fn candidates_put_inferred_platform_first() {
-        let paths = candidates("3.0.11", None, "C:/Users/jackH/Work/Vetur");
+        let paths = candidates("3.0.11", "C:/Users/jackH/Work/Vetur");
         assert_eq!(paths.len(), 3);
         assert!(paths[0].primary);
         assert_eq!(paths[0].platform, Platform::Windows);
@@ -425,11 +295,5 @@ mod tests {
                 .unwrap()
                 .ends_with("/vue-language-server")
         );
-    }
-
-    #[test]
-    fn guide_mentions_the_expected_runtime_path() {
-        let guide = download_guide("3.0.11", None, "C:/Users/jackH/Work/Vetur", true);
-        assert!(guide.contains("C:/Users/jackH/AppData/Local/ai.l0ng.openidea/tools/vue-language-server-versions/3.0.11/node_modules/.bin/vue-language-server.cmd"));
     }
 }

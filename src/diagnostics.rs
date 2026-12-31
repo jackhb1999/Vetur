@@ -20,7 +20,6 @@ pub enum Action {
     FixSettings,
     FixVersion,
     OpenSettings,
-    CopySnippet,
 }
 
 /// One finding for the Vue2 side bar.
@@ -37,18 +36,19 @@ pub struct Diagnostic {
 pub fn diagnose(
     files: &dyn ProjectFiles,
     config_settings: &ConfigSettings,
-    expected_version: &str,
+    expected: &ide_settings::Expected,
     check_version: bool,
     chinese: bool,
 ) -> Option<Vec<Diagnostic>> {
     let project = crate::vue::detect(files)?;
+    let expected_version = expected.version;
     let state = ConfigState::load(files);
     let mut out = Vec::new();
     for issue in config::analyze(&state, &project, config_settings) {
         out.push(from_config_issue(&state, &issue, chinese));
     }
     let ide_text = files.read(ide_settings::SETTINGS_PATH).unwrap_or_default();
-    for issue in ide_settings::analyze(&ide_text, expected_version) {
+    for issue in ide_settings::analyze(&ide_text, expected) {
         let (title, detail) = issue.describe(chinese);
         out.push(Diagnostic {
             key: issue.key().into(),
@@ -328,11 +328,8 @@ fn from_config_issue(state: &ConfigState, issue: &ConfigIssue, chinese: bool) ->
     }
 }
 
-fn from_ide_issue(issue: &IdeIssue) -> Action {
-    match issue {
-        IdeIssue::ToolPath { actual: None, .. } => Action::CopySnippet,
-        _ => Action::FixSettings,
-    }
+fn from_ide_issue(_issue: &IdeIssue) -> Action {
+    Action::FixSettings
 }
 
 /// Counts errors and warnings for status bar summaries.
@@ -375,7 +372,7 @@ mod tests {
             diagnose(
                 &files,
                 &ConfigSettings::default(),
-                server::DEFAULT_VUE2_VERSION,
+                &ide_settings::Expected::new(server::DEFAULT_VUE2_VERSION),
                 true,
                 false
             )
@@ -401,7 +398,7 @@ mod tests {
         let found = diagnose(
             &files,
             &ConfigSettings::default(),
-            server::DEFAULT_VUE2_VERSION,
+            &ide_settings::Expected::new(server::DEFAULT_VUE2_VERSION),
             true,
             false,
         )
@@ -432,7 +429,7 @@ mod tests {
         let found = diagnose(
             &files,
             &ConfigSettings::default(),
-            server::DEFAULT_VUE2_VERSION,
+            &ide_settings::Expected::new(server::DEFAULT_VUE2_VERSION),
             false,
             false,
         )
@@ -451,7 +448,7 @@ mod tests {
         let found = diagnose(
             &files,
             &ConfigSettings::default(),
-            server::DEFAULT_VUE2_VERSION,
+            &ide_settings::Expected::new(server::DEFAULT_VUE2_VERSION),
             false,
             false,
         )
@@ -481,12 +478,12 @@ mod tests {
         );
         files.0.insert(
             ide_settings::SETTINGS_PATH.into(),
-            ide_settings::snippet(server::DEFAULT_VUE2_VERSION, None),
+            ide_settings::snippet(&ide_settings::Expected::new(server::DEFAULT_VUE2_VERSION)),
         );
         let found = diagnose(
             &files,
             &ConfigSettings::default(),
-            server::DEFAULT_VUE2_VERSION,
+            &ide_settings::Expected::new(server::DEFAULT_VUE2_VERSION),
             true,
             false,
         )
@@ -508,16 +505,12 @@ mod tests {
         let found = diagnose(
             &files,
             &ConfigSettings::default(),
-            server::DEFAULT_VUE2_VERSION,
+            &ide_settings::Expected::new(server::DEFAULT_VUE2_VERSION),
             false,
             false,
         )
         .unwrap();
-        for key in [
-            "settings-vue-version",
-            "settings-vtsls",
-            "settings-vue-server",
-        ] {
+        for key in ["settings-vue-version", "settings-vtsls"] {
             assert!(
                 found.iter().any(|d| d.key == key),
                 "missing {key}: {found:?}"

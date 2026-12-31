@@ -1,6 +1,6 @@
 id = "jackhb1999.vetur"
 name = "Vue2"
-version = "0.0.1"
+version = "0.0.2"
 description = """
 ### 中文
 OpenIDEA 的 Vue 2 配置适配插件。
@@ -13,13 +13,14 @@ OpenIDEA 的 Vue 2 配置适配插件。
 - 识别 Vue 2 项目，检查 `jsconfig.json` / `tsconfig.json` 中影响 vtsls 解析与跳转的
   配置项（`strictFunctionTypes`、`allowJs`、`@/*` 路径别名、`moduleResolution`、
   `include`、`experimentalDecorators`）。
-- 检查项目 `.openidea/settings.toml` 中的 `[toolDownloads]` `vueLanguageServerVersion`、
-  `[languageServers.vtsls] enabled`、`[languageServers.vue-language-server] enabled`
-  与 `[tools.vue-language-server] path`，缺失或版本不兼容时给出可一键补充的 TOML 片段。
+- 检查项目 `.openidea/settings.toml` 中的 `[toolDownloads]` `vueLanguageServerVersion`
+  与 `[languageServers.vtsls] enabled`；插件设置里填写了路径时，再按设置检查并补全
+  `[tools.vue-language-server] path` 与 `[languages.node] interpreter`（未填写不检查）。
 - 侧边栏展示当前值 → 期望值对照，点击单条诊断即可单独修复，工具栏支持一键修复全部。
-- 一键调用 OpenIDEA 安装器下载对应版本（默认 `3.0.11`），运行文件位于应用本地数据目录
+- 运行文件位于应用本地数据目录
   `tools/vue-language-server-versions/<版本>/node_modules/.bin/vue-language-server[.cmd]`；
-  支持 Windows / macOS / Linux 路径推断、自定义数据目录与运行文件路径设置。
+  支持 Windows / macOS / Linux 路径推断、自定义数据目录与运行文件路径设置，
+  可用文件选择器选取可执行文件。
 - 按需或自动修复配置，保留注释与尾随逗号，并生成 `.vetur.bak` 备份。
 - 检测 `@vue/language-server` 版本：3.1+ 已不支持 Vue 2，推荐固定在 `3.0.11`（3.0.x）。
 
@@ -35,15 +36,15 @@ configuration for Vue 2:
 - Detects Vue 2 projects and checks `jsconfig.json` / `tsconfig.json` for the options
   vtsls needs (`strictFunctionTypes`, `allowJs`, `@/*` paths, `moduleResolution`,
   `include`, `experimentalDecorators`).
-- Checks the project's `.openidea/settings.toml` for `[toolDownloads] vueLanguageServerVersion`,
-  `[languageServers.vtsls] enabled`, `[languageServers.vue-language-server] enabled` and
-  `[tools.vue-language-server] path`, with a one-click TOML patch when anything is missing.
+- Checks the project's `.openidea/settings.toml` for `[toolDownloads] vueLanguageServerVersion`
+  and `[languageServers.vtsls] enabled`; when the plugin settings name a path, it also checks
+  and writes `[tools.vue-language-server] path` and `[languages.node] interpreter` (left alone
+  when the setting is empty).
 - Shows current vs expected values in the Vue2 view; activate one issue to fix just that
   setting, or use Fix All from the toolbar.
-- Downloads the matching server release through OpenIDEA's installer (default `3.0.11`),
-  with the runtime under `<IDE local data>/tools/vue-language-server-versions/<version>/
+- The runtime lives under `<IDE local data>/tools/vue-language-server-versions/<version>/
   node_modules/.bin/vue-language-server[.cmd]`; Windows / macOS / Linux path inference,
-  custom local data dirs and custom executable paths are supported.
+  custom local data dirs and custom executable paths (chosen with a file dialog) are supported.
 - Patches the config safely (preserves comments and trailing commas, keeps a
   `.vetur.bak` backup) on demand or automatically.
 - Warns when `@vue/language-server` is newer than 3.0.x (3.1+ dropped Vue 2)
@@ -54,18 +55,42 @@ configuration for Vue 2:
 authors = ["jackhb1999"]
 license = "MIT"
 change-notes = """
+## 0.0.2
+
+### 中文
+- 移除不存在的 `[languageServers.vue-language-server] enabled` 检查（之前会在每个项目上误报）。
+- 新增 Node 解释器设置：`nodeInterpreterPath` 写入 `[languages.node] interpreter`，缺失时补 `packageManager = "npm"` 与 `runtime = "node"`；提示 Vue 2 适配 Node 14–18。
+- `[tools.vue-language-server] path` 与 `[languages.node] interpreter` 仅在插件设置里填了路径时才检查、按设置写入；未设置不检查、不改动项目原有值。
+- `Vue2: Set Node Interpreter Path`：用文件选择器或手动输入选取 node 可执行文件；`Set Vue Language Server Executable Path` 同样走文件选择器。两处都要求选到可执行文件本身，选错会给出警告。
+- 移除 Vue Language Server 下载相关功能（`Vue2: Download Vue Language Server`、`ide.commands` 权限），插件不再调用 IDE 安装器。
+- 移除右键菜单与状态栏。
+- 移除 `vueLanguageServerLocalDataDir` 设置。
+- 视图增加「插件说明」与未配置提示；工具栏与树节点图标改为与操作意图一致的图标。
+- 插件设置支持中英文自动切换（`locales/zh-CN.json` 覆盖全部设置项），并补充完整说明。
+
+### English
+- Removed the non-existent `[languageServers.vue-language-server] enabled` check (it warned on every project).
+- Added Node interpreter settings: `nodeInterpreterPath` writes `[languages.node] interpreter` and fills `packageManager = "npm"` / `runtime = "node"` when missing; notes that Vue 2 targets Node 14–18.
+- `[tools.vue-language-server] path` and `[languages.node] interpreter` are checked and written only when the plugin setting names a path; otherwise they are left untouched.
+- `Vue2: Set Node Interpreter Path` picks the node executable with the file dialog or typed input; the Vue Language Server path picker does the same. Both require the executable file itself and warn when another file is chosen.
+- Removed the Vue Language Server download feature (`Vue2: Download Vue Language Server`, the `ide.commands` permission); the plugin no longer calls the IDE installer.
+- Removed the context menus and the status bar item.
+- Removed the `vueLanguageServerLocalDataDir` setting.
+- Added an "About" item and an unconfigured hint to the view; toolbar and tree icons now match their actions.
+- Plugin settings are localized (Chinese/English via `locales/zh-CN.json`) with fuller descriptions.
+
 ## 0.0.1
 
 ### 中文
 - 首个 Vue 2 配置适配版本。
 - 诊断并修复 `jsconfig.json` / `tsconfig.json`，让 vtsls 与 Vue 2 模板跳转正常生效。
 - 检测不支持 Vue 2 的 Vue Language Server 版本（3.1+），并引导固定到 3.0.x。
-- 支持下载对应版本运行文件与跨平台路径设置（Windows / macOS / Linux）。
+- 支持跨平台路径设置（Windows / macOS / Linux）与文件选择器选取运行文件。
 ### English
 - First release of the Vue 2 configuration adapter.
 - Diagnoses and fixes `jsconfig.json` / `tsconfig.json` for vtsls + Vue 2 template navigation.
 - Detects unsupported Vue Language Server versions (3.1+) and guides pinning to 3.0.x.
-- Downloads the matching release and configures cross-platform runtime paths (Windows / macOS / Linux).
+- Configures cross-platform runtime paths (Windows / macOS / Linux) and picks the executable with a file dialog.
 
 
 """
@@ -84,14 +109,13 @@ activation = [
 [capabilities]
 # Reading the project is all the diagnosis needs; writing is asked for only when a fix runs.
 required = ["project.read", "events"]
-optional = ["project.write", "clipboard", "ide.commands"]
+optional = ["project.write", "clipboard"]
 
 [capabilities.reasons]
 "project.read" = "Reads package.json, jsconfig.json / tsconfig.json and installed language-server versions to diagnose the Vue 2 setup."
 "project.write" = "Writes jsconfig.json / tsconfig.json and .openidea/settings.toml (with a .vetur.bak backup) only when you accept a quick fix, run a fix command, or enable auto-fix."
 "events" = "Refreshes the Vue 2 configuration diagnosis when project files are saved or changed."
 "clipboard" = "Copies the recommended Vue Language Server version setting to the clipboard."
-"ide.commands" = "Only when you click Download Vue Language Server: runs the IDE's own tools.install action for vue-language-server so it fetches the pinned 3.0.x release."
 
 # Findings on the offending line of jsconfig/tsconfig and .openidea/settings.toml.
 [[contributes.providers]]
@@ -102,16 +126,6 @@ languages = ["json", "jsonc", "toml"]
 [[contributes.providers]]
 kinds = ["code-actions"]
 languages = ["json", "jsonc", "toml"]
-
-[[contributes.menus]]
-menu = "editor.context"
-command = "fix-all"
-when = "workspaceContains:package.json"
-
-[[contributes.menus]]
-menu = "projectView.context"
-command = "fix-all"
-when = "workspaceContains:package.json"
 
 [[contributes.views]]
 id = "vetur"
@@ -159,14 +173,15 @@ id = "fix-version"
 title = "Vue2: Pin Vue Language Server to 3.0.11"
 category = "Vue2"
 
-[[contributes.commands]]
-id = "download-vue-language-server"
-title = "Vue2: Download Vue Language Server"
-category = "Vue2"
 
 [[contributes.commands]]
 id = "set-vue-language-server-path"
 title = "Vue2: Set Vue Language Server Executable Path"
+category = "Vue2"
+
+[[contributes.commands]]
+id = "set-node-interpreter-path"
+title = "Vue2: Set Node Interpreter Path"
 category = "Vue2"
 
 [[contributes.commands]]

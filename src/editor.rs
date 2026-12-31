@@ -174,8 +174,8 @@ fn ide_issue_location(issue: &IdeIssue) -> (&'static str, &'static str) {
     match issue {
         IdeIssue::VueVersion { .. } => ("toolDownloads", "vueLanguageServerVersion"),
         IdeIssue::VtslsEnabled { .. } => ("languageServers.vtsls", "enabled"),
-        IdeIssue::VueServerEnabled { .. } => ("languageServers.vue-language-server", "enabled"),
         IdeIssue::ToolPath { .. } => ("tools.vue-language-server", "path"),
+        IdeIssue::NodeInterpreter { .. } => ("languages.node", "interpreter"),
     }
 }
 
@@ -195,13 +195,13 @@ fn ide_fix_title(issue: &IdeIssue, chinese: bool) -> String {
             "Set [languageServers.vtsls] enabled = true".into(),
             "设置 [languageServers.vtsls] enabled = true".into(),
         ),
-        IdeIssue::VueServerEnabled { .. } => (
-            "Set [languageServers.vue-language-server] enabled = true".into(),
-            "设置 [languageServers.vue-language-server] enabled = true".into(),
+        IdeIssue::ToolPath { expected, .. } => (
+            format!("Set tools.vue-language-server.path = {expected}"),
+            format!("设置 tools.vue-language-server.path = {expected}"),
         ),
-        IdeIssue::ToolPath { .. } => (
-            "Remove incompatible tools.vue-language-server.path".into(),
-            "移除不兼容的 tools.vue-language-server.path".into(),
+        IdeIssue::NodeInterpreter { expected, .. } => (
+            format!("Set [languages.node] interpreter = {expected}"),
+            format!("设置 [languages.node] interpreter = {expected}"),
         ),
     };
     if chinese { zh } else { en }
@@ -212,7 +212,7 @@ fn analyze_ide(doc: &Document) -> Option<Vec<IdeIssue>> {
         return None;
     }
     let settings = crate::Settings::load();
-    Some(ide_settings::analyze(&doc.text, &settings.expected_version))
+    Some(ide_settings::analyze(&doc.text, &settings.expected()))
 }
 
 impl DiagnosticsProvider for crate::Vetur {
@@ -266,8 +266,6 @@ impl Providers for crate::Vetur {
         if let Some(issues) = analyze_ide(doc) {
             let chinese = host::locale().starts_with("zh");
             let end = text::position(&doc.text, doc.text.len());
-            let settings = crate::Settings::load();
-            let configured_path = settings.configured_tool_path();
             return issues
                 .iter()
                 .filter(|issue| {
@@ -277,7 +275,7 @@ impl Providers for crate::Vetur {
                         == selection.start.line
                 })
                 .map(|issue| {
-                    let patched = issue.fix(&doc.text, configured_path);
+                    let patched = issue.fix(&doc.text);
                     CodeAction {
                         title: ide_fix_title(issue, chinese),
                         kind: Some("quickfix".into()),

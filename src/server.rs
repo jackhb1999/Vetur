@@ -142,7 +142,7 @@ pub fn pin_guide(expected: &str, chinese: bool) -> String {
 
 /// The ready-to-paste `.openidea/settings.toml` snippet for a Vue 2 project.
 pub fn pin_setting(expected: &str) -> String {
-    crate::ide_settings::snippet(expected, None)
+    crate::ide_settings::snippet(&crate::ide_settings::Expected::new(expected))
 }
 
 #[cfg(test)]
@@ -218,6 +218,7 @@ mod tests {
         let text = pin_setting("3.0.11");
         assert!(text.contains("[toolDownloads]\nvueLanguageServerVersion = \"3.0.11\""));
         assert!(text.contains("[languageServers.vtsls]\nenabled = true"));
-        assert!(text.contains("[languageServers.vue-language-server]\nenabled = true"));
+        // The vue-language-server enabled flag does not exist and is not written.
+        assert!(!text.contains("[languageServers.vue-language-server]"));
     }
 }
