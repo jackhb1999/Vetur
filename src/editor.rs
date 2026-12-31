@@ -10,7 +10,7 @@ use crate::jsonc::Node;
 use crate::vue::{self, ProjectFiles, VueProject};
 use openidea_plugin::diagnostics::DiagnosticsProvider;
 use openidea_plugin::providers::{CodeAction, Document, Providers};
-use openidea_plugin::{Diagnostic, Position, Range, Severity, TextEdit, host, text};
+use openidea_plugin::{Diagnostic, Location, Position, Range, Severity, TextEdit, host, text};
 
 /// Whether `path` is one of the config files this plugin reports in.
 pub fn is_config(path: &str) -> bool {
@@ -262,6 +262,12 @@ impl DiagnosticsProvider for crate::Vetur {
 }
 
 impl Providers for crate::Vetur {
+    /// Fallback template -> script navigation in `.vue` files (merged with the
+    /// language server's results by the host).
+    fn definition(&mut self, doc: &Document, at: Position) -> Vec<Location> {
+        crate::vue_nav::definition(&doc.path, &doc.text, at)
+    }
+
     fn code_actions(&mut self, doc: &Document, selection: Range) -> Vec<CodeAction> {
         if let Some(issues) = analyze_ide(doc) {
             let chinese = host::locale().starts_with("zh");

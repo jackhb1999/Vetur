@@ -1,6 +1,6 @@
 id = "jackhb1999.vetur"
 name = "Vue2"
-version = "0.0.2"
+version = "0.0.3"
 description = """
 ### 中文
 OpenIDEA 的 Vue 2 配置适配插件。
@@ -16,6 +16,7 @@ OpenIDEA 的 Vue 2 配置适配插件。
 - 检查项目 `.openidea/settings.toml` 中的 `[toolDownloads]` `vueLanguageServerVersion`
   与 `[languageServers.vtsls] enabled`；插件设置里填写了路径时，再按设置检查并补全
   `[tools.vue-language-server] path` 与 `[languages.node] interpreter`（未填写不检查）。
+- 模板跳转回退：`.vue` 的 `<template>` 里，`@事件`、`:绑定`、`v-*` 指令与 `{{ … }}` 插值中的标识符，在语言服务器识别不到时可跳到 `<script>` 里的 `methods` / `computed` / `watch` / `data` / `props` / `setup` 成员或 `<script setup>` 顶层声明；结果与语言服务器结果合并，`v-for` 作用域变量、mixin、导入函数等仍由语言服务器处理。
 - 侧边栏展示当前值 → 期望值对照，点击单条诊断即可单独修复，工具栏支持一键修复全部。
 - 运行文件位于应用本地数据目录
   `tools/vue-language-server-versions/<版本>/node_modules/.bin/vue-language-server[.cmd]`；
@@ -40,6 +41,11 @@ configuration for Vue 2:
   and `[languageServers.vtsls] enabled`; when the plugin settings name a path, it also checks
   and writes `[tools.vue-language-server] path` and `[languages.node] interpreter` (left alone
   when the setting is empty).
+- Fallback Go to Definition in `.vue` templates: identifiers in `@event` handlers, `:bind`
+  values, `v-*` directives and `{{ … }}` interpolations jump to the matching `methods` /
+  `computed` / `watch` / `data` / `props` / `setup` member or a `<script setup>` top-level
+  declaration when the language server cannot resolve them; results merge with the language
+  server's (v-for scope variables, mixins and imported functions still come from it).
 - Shows current vs expected values in the Vue2 view; activate one issue to fix just that
   setting, or use Fix All from the toolbar.
 - The runtime lives under `<IDE local data>/tools/vue-language-server-versions/<version>/
@@ -55,6 +61,16 @@ configuration for Vue 2:
 authors = ["jackhb1999"]
 license = "MIT"
 change-notes = """
+## 0.0.3
+
+### 中文
+- 新增模板跳转回退：`.vue` `<template>` 中 `@事件`、`:绑定`、`v-*` 指令与 `{{ … }}` 插值里的标识符，可跳到 `<script>` 的 `methods` / `computed` / `watch` / `data` / `props` / `setup` 成员或 `<script setup>` 顶层声明。
+- 仅在光标位于模板表达式且标识符在本文件脚本中可解析时返回结果，其余仍由语言服务器处理；插件结果与语言服务器结果合并。
+
+### English
+- Added a template Go to Definition fallback: identifiers in `@event` handlers, `:bind` values, `v-*` directives and `{{ … }}` interpolations in `.vue` templates jump to the matching `methods` / `computed` / `watch` / `data` / `props` / `setup` member or a `<script setup>` top-level declaration.
+- Only returns when the caret is inside a template expression and the identifier resolves in this file's script; other cases stay with the language server. Plugin results merge with the language server's.
+
 ## 0.0.2
 
 ### 中文
@@ -126,6 +142,11 @@ languages = ["json", "jsonc", "toml"]
 [[contributes.providers]]
 kinds = ["code-actions"]
 languages = ["json", "jsonc", "toml"]
+
+# Fallback Go to Definition in Vue templates (@click="method", :prop, {{ expr }}).
+[[contributes.providers]]
+kinds = ["definition"]
+languages = ["vue"]
 
 [[contributes.views]]
 id = "vetur"

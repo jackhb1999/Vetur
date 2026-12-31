@@ -12,6 +12,7 @@ mod jsonc;
 mod runtime;
 mod server;
 mod vue;
+mod vue_nav;
 
 use config::{ConfigSettings, ConfigState};
 use diagnostics::{Action, Diagnostic, Severity};

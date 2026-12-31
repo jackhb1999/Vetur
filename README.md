@@ -4,7 +4,7 @@
 
 ## 能力边界
 
-Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服务器的 **vtsls + vue-language-server**（hybrid 模式，`@vue/typescript-plugin`）提供。本插件**不实现**语法高亮或跳转，只负责检查并修复这两个语言服务读取的项目配置。
+Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服务器的 **vtsls + vue-language-server**（hybrid 模式，`@vue/typescript-plugin`）提供。本插件不实现语法高亮；主要负责检查并修复这两个语言服务读取的项目配置，并在语言服务器识别不到 `<template>` 中成员时提供**跳转回退**。
 
 ## 它会检查什么
 
@@ -25,6 +25,12 @@ Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服�
 
 ## 怎么交互
 
+- **模板跳转（回退）**：`.vue` 的 `<template>` 里，事件（`@click`、`@click.stop`、`v-on:input`）、绑定（`:title`、`v-bind:*`）、指令（`v-if` / `v-for` / `v-model` 等 `v-*`）与插值（`{{ … }}`）中的标识符，按跳转会到同一文件 `<script>` 中的声明：
+  - `methods` / `computed` / `watch`：`x() {}`、`async x() {}`、`x: function () {}`、`x: () => {}`、`'x'() {}`、`"x": …`、简写 `{ x }`
+  - `data`：`data() { return { x: … } }`、`data: function () { … }`、`data: () => ({ … })`
+  - `props: ['x']` / `props: { x: … }`、`setup() { return { x } }`
+  - `<script setup>`：顶层 `function x() {}` / `const x = …`
+  - 只在光标位于模板表达式内、且标识符在本文件脚本里有对应成员时才返回结果；`v-for` 作用域变量、mixin、导入的函数、`this.xxx` 成员等仍由语言服务器处理。插件结果与语言服务器结果合并显示，语言服务器能解析时不冲突。
 - **编辑器内诊断与快速修复**：打开 `jsconfig.json`、`tsconfig.json` 或 `.openidea/settings.toml` 时，问题直接标在出错的键／值上，光标停在问题行按 `Alt+Enter` 即可单独修复该项。
 - **侧边栏逐项修复**：Vue2 视图分区域展示「当前项目」「jsconfig.json」「.openidea/settings.toml」「版本提示」「Vue Language Server 运行文件」，点击任意一条带 ✗ 的诊断即只修复该项；点击运行文件区域可用文件选择器设置路径。
 - **工具栏一键修复**：
