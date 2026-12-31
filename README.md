@@ -4,7 +4,7 @@
 
 ## 能力边界
 
-Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服务器的 **vtsls + vue-language-server**（hybrid 模式，`@vue/typescript-plugin`）提供。本插件不实现语法高亮；主要负责检查并修复这两个语言服务读取的项目配置，并提供**模板跳转**：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持，插件提供一定程度的跳转支持。
+Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服务器的 **vtsls + vue-language-server**（hybrid 模式，`@vue/typescript-plugin`）提供。本插件不实现语法高亮；主要负责检查并修复这两个语言服务读取的项目配置，并提供**支持跳转**：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持，插件提供一定程度的跳转支持。
 
 ## 它会检查什么
 
@@ -25,7 +25,7 @@ Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服�
 
 ## 怎么交互
 
-- **模板跳转（可在插件设置 `templateNavigation` 中关闭，默认开启）**：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持，插件提供一定程度的跳转支持。`.vue` 的 `<template>` 里，事件（`@click`、`@click.stop`、`v-on:input`）、绑定（`:title`、`v-bind:*`）、指令（`v-if` / `v-for` / `v-model` 等 `v-*`）与插值（`{{ … }}`）中的标识符，按跳转会到同一文件 `<script>` 中的声明：
+- **支持跳转（可在插件设置 `templateNavigation` 中关闭，默认开启）**：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持，插件提供一定程度的跳转支持。`.vue` 的 `<template>` 里，事件（`@click`、`@click.stop`、`v-on:input`）、绑定（`:title`、`v-bind:*`）、指令（`v-if` / `v-for` / `v-model` 等 `v-*`）与插值（`{{ … }}`）中的标识符，按跳转会到同一文件 `<script>` 中的声明：
   - `methods` / `computed` / `watch`：`x() {}`、`async x() {}`、`x: function () {}`、`x: () => {}`、`'x'() {}`、`"x": …`、简写 `{ x }`
   - `data`：`data() { return { x: … } }`、`data: function () { … }`、`data: () => ({ … })`
   - `props: ['x']` / `props: { x: … }`、`setup() { return { x } }`
@@ -79,6 +79,10 @@ enabled = true
 
 `vueLanguageServerVersion` 在 OpenIDEA 设置页对应 **Settings › Languages & Frameworks › Language Servers › Vue Language Server › version**，允许 `latest`、`3.0.x` 或精确的 `x.y.z`。IDE 会把该版本安装到独立的 `tools/vue-language-server-versions/<版本>` 目录并配套 TypeScript，不会改动全局 npm 安装；修改后重启语言服务器生效。
 
+![OpenIDEA 的 Vue Language Server 设置：可执行文件路径与版本](image.png)
+
+*上图：Settings › Languages & Frameworks › Language Servers 中的 Vue Language Server —— 可执行文件路径（`tools/vue-language-server-versions/3.0.x/node_modules/.bin/vue-language-server.cmd`）与版本（`3.0.11`）。*
+
 ## 插件设置（自动中英文）
 
 插件设置页 **Vue 2 Adaptation** 位于 Settings › Plugins › Vue2，所有标题与说明会随 IDE 语言自动切换中英文（由 `locales/zh-CN.json` 提供）。几个关键项：
@@ -89,7 +93,7 @@ enabled = true
 | `vueLanguageServerExecutablePath` | 填了则要求 `[tools.vue-language-server] path` 等于它并在修复时写入；留空则只校验已有值（无则不检查） |
 | `nodeInterpreterPath` | 填了则要求 `[languages.node] interpreter` 等于它并在修复时写入（缺失时补 `packageManager`/`runtime`）；留空则只校验已有值。Vue 2 适配 Node 14–18 |
 | `autoFixJsconfig` | 打开 Vue 2 项目／保存配置时自动修复 `jsconfig.json` |
-| `templateNavigation` | 模板跳转开关，默认开启；关闭后模板跳转完全交给 vtsls + vue-language-server |
+| `templateNavigation` | 支持跳转开关，默认开启；关闭后跳转完全交给 vtsls + vue-language-server |
 
 ## 运行文件路径与跨平台默认值
 

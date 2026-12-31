@@ -2,8 +2,8 @@
   "properties": {
     "templateNavigation": {
       "type": "boolean",
-      "title": "Template navigation",
-      "description": "Go to Definition in .vue templates. Because the related LSP integration can have issues, method go-to-definition may not work; this plugin provides a degree of navigation support: identifiers in @event handlers, :bind values, v-* directives and {{ … }} interpolations jump to the matching methods / computed / watch / data / props / setup member or a <script setup> top-level declaration in the same file. It only responds when the caret is inside a template expression and the identifier resolves in the script; its results merge with the language server's. Turn this off to leave template navigation entirely to vtsls + vue-language-server.",
+      "title": "Navigation support",
+      "description": "Go to Definition in .vue templates. Because the related LSP integration can have issues, method go-to-definition may not work; this plugin provides a degree of navigation support: identifiers in @event handlers, :bind values, v-* directives and {{ … }} interpolations jump to the matching methods / computed / watch / data / props / setup member or a <script setup> top-level declaration in the same file. It only responds when the caret is inside a template expression and the identifier resolves in the script; its results merge with the language server's. Turn this off to leave navigation entirely to vtsls + vue-language-server.",
       "default": true,
       "group": "Template"
     },

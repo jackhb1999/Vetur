@@ -1,6 +1,6 @@
 id = "jackhb1999.vetur"
 name = "Vue2"
-version = "0.0.4"
+version = "0.0.5"
 description = """
 ### 中文
 OpenIDEA 的 Vue 2 配置适配插件。
@@ -16,7 +16,7 @@ OpenIDEA 的 Vue 2 配置适配插件。
 - 检查项目 `.openidea/settings.toml` 中的 `[toolDownloads]` `vueLanguageServerVersion`、
   `[languageServers.vtsls] enabled`，以及存在时的 `[tools.vue-language-server] path` 与
   `[languages.node] interpreter` 是否为正确的可执行文件（未设置不检查）。
-- 模板跳转：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持；本插件提供一定程度的跳转支持——`.vue` 的 `<template>` 里，`@事件`、`:绑定`、`v-*` 指令与 `{{ … }}` 插值中的标识符可跳到 `<script>` 里的 `methods` / `computed` / `watch` / `data` / `props` / `setup` 成员或 `<script setup>` 顶层声明；结果与语言服务器结果合并，`v-for` 作用域变量、mixin、导入函数等仍由语言服务器处理；可在插件设置 `templateNavigation` 中关闭（默认开启）。
+- 支持跳转：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持；本插件提供一定程度的跳转支持——`.vue` 的 `<template>` 里，`@事件`、`:绑定`、`v-*` 指令与 `{{ … }}` 插值中的标识符可跳到 `<script>` 里的 `methods` / `computed` / `watch` / `data` / `props` / `setup` 成员或 `<script setup>` 顶层声明；结果与语言服务器结果合并，`v-for` 作用域变量、mixin、导入函数等仍由语言服务器处理；可在插件设置 `templateNavigation` 中关闭（默认开启）。
 - 侧边栏（网页视图）分「说明 / 配置 / 路径设置 / 操作」四组，展示当前值 → 期望值对照，点击单条诊断即可单独修复，工具栏支持一键修复全部；非 Vue 2 项目工具栏置灰。
 - 运行文件位于应用本地数据目录
   `tools/vue-language-server-versions/<版本>/node_modules/.bin/vue-language-server[.cmd]`；
@@ -41,7 +41,7 @@ configuration for Vue 2:
   and `[languageServers.vtsls] enabled`, and — when present — whether
   `[tools.vue-language-server] path` and `[languages.node] interpreter` name the right
   executables (absent values are not checked).
-- Template navigation: because the related LSP integration can have issues, method
+- Navigation support: because the related LSP integration can have issues, method
   go-to-definition may not be supported; this plugin provides a degree of navigation
   support — identifiers in `@event` handlers, `:bind` values, `v-*` directives and
   `{{ … }}` interpolations in `.vue` templates jump to the matching `methods` / `computed` /
@@ -65,6 +65,18 @@ configuration for Vue 2:
 authors = ["jackhb1999"]
 license = "MIT"
 change-notes = """
+## 0.0.5
+
+### 中文
+- 功能名称「模板跳转」改为「支持跳转」（`templateNavigation` 标题 / 说明与文档同步）。
+- README 补充 OpenIDEA 的 Vue Language Server 设置截图（可执行文件路径与版本）。
+- 修正 README 中被转义符破坏的路径说明表，补全侧边栏 / 工具栏 / 插件设置页的说明。
+
+### English
+- Renamed "Template navigation" to "Navigation support" (setting title, description and docs).
+- Added a screenshot of OpenIDEA's Vue Language Server settings (executable path and version) to the README.
+- Fixed the README path table corrupted by escape sequences and completed the side bar / toolbar / settings page descriptions.
+
 ## 0.0.4
 
 ### 中文

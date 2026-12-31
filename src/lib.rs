@@ -1347,9 +1347,9 @@ impl Views for Vetur {
                     "Highlighting and navigation come from vtsls + vue-language-server; this plugin adapts the configuration.".into()
                 },
                 about: if zh {
-                    "Vue2插件不实现语法高亮，主要负责配置适配：检查 jsconfig.json / tsconfig.json 的 vueCompilerOptions 与编译选项；.openidea/settings.toml 的 Vue Language Server 版本、vtsls 启用项，以及下方「路径设置」里的可执行文件路径。模板跳转：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持，插件提供一定程度的跳转支持（可在插件设置 templateNavigation 关闭）。Vue 2 适配 Node 14–18。".into()
+                    "Vue2插件不实现语法高亮，主要负责配置适配：检查 jsconfig.json / tsconfig.json 的 vueCompilerOptions 与编译选项；.openidea/settings.toml 的 Vue Language Server 版本、vtsls 启用项，以及下方「路径设置」里的可执行文件路径。支持跳转：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持，插件提供一定程度的跳转支持（可在插件设置 templateNavigation 关闭）。Vue 2 适配 Node 14–18。".into()
                 } else {
-                    "Vue2 does not implement highlighting; it mainly adapts the configuration: jsconfig.json / tsconfig.json (vueCompilerOptions and compiler options), .openidea/settings.toml (Vue Language Server version, vtsls enabled) and the executable paths below. Template navigation: because the related LSP integration can have issues, method go-to-definition may not be supported; the plugin provides a degree of navigation support (turn it off with the templateNavigation setting). Vue 2 targets Node 14–18.".into()
+                    "Vue2 does not implement highlighting; it mainly adapts the configuration: jsconfig.json / tsconfig.json (vueCompilerOptions and compiler options), .openidea/settings.toml (Vue Language Server version, vtsls enabled) and the executable paths below. Navigation support: because the related LSP integration can have issues, method go-to-definition may not be supported; the plugin provides a degree of navigation support (turn it off with the templateNavigation setting). Vue 2 targets Node 14–18.".into()
                 },
                 notes,
                 config_name: config_name.to_owned(),
