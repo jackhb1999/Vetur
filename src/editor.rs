@@ -265,10 +265,30 @@ impl Providers for crate::Vetur {
     /// Template -> script navigation in `.vue` files (merged with the language
     /// server's results by the host).
     fn definition(&mut self, doc: &Document, at: Position) -> Vec<Location> {
-        if !crate::Settings::load().template_navigation {
+        let settings = crate::Settings::load();
+        if settings.template_navigation {
+            let template = crate::vue_nav::definition(&doc.path, &doc.text, at);
+            if !template.is_empty() {
+                return template;
+            }
+        }
+        if !settings.import_navigation {
             return Vec::new();
         }
-        crate::vue_nav::definition(&doc.path, &doc.text, at)
+        // Extension-less imports (`import Form from './Form'` → `Form.vue`).
+        let project = project();
+        let root = project.as_ref().and_then(|p| p.root().ok());
+        crate::import_nav::definition(
+            &doc.path,
+            &doc.text,
+            at,
+            root.as_deref(),
+            &|candidate: &str| {
+                project
+                    .as_ref()
+                    .is_some_and(|p| p.exists(candidate).unwrap_or(false))
+            },
+        )
     }
 
     fn code_actions(&mut self, doc: &Document, selection: Range) -> Vec<CodeAction> {
@@ -600,6 +620,90 @@ mod tests {
         // Disabled by the setting.
         host.set_setting("templateNavigation", "false");
         assert!(plugin.definition(&doc, at).is_empty());
+    }
+
+    #[test]
+    fn resolves_extensionless_import_through_the_provider() {
+        let host = host_with_vue_two();
+        host.set_project_root(Some("/project"));
+        host.set_setting("importNavigation", "true");
+        host.add_file("src/components/Form.vue", "<template><div/></template>");
+        host.add_file("src/components/Form.js", "export default {}");
+        host.add_file("src/components/Form.css", ".x {}");
+        let sfc = "<template><div/></template>
+<script>
+import JNPFForm from './Form'
+export default { components: { JNPFForm } }
+</script>";
+        let doc = Document {
+            path: "/project/src/components/Home.vue".into(),
+            language: "vue".into(),
+            version: 1,
+            text: sfc.into(),
+        };
+        let mut plugin = crate::Vetur::default();
+        // On the specifier string: `.vue` wins over `Form.js` / `Form.css`.
+        let at = text::position(sfc, sfc.find("./Form").unwrap() + 3);
+        let hits = plugin.definition(&doc, at);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].path, "/project/src/components/Form.vue");
+
+        // On the imported binding name.
+        let at = text::position(sfc, sfc.find("JNPFForm").unwrap() + 2);
+        let hits = plugin.definition(&doc, at);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].path, "/project/src/components/Form.vue");
+    }
+
+    #[test]
+    fn resolves_extensionless_import_from_a_js_document() {
+        let host = host_with_vue_two();
+        host.set_project_root(Some("/project"));
+        host.set_setting("importNavigation", "true");
+        host.add_file("src/components/Form.vue", "<template><div/></template>");
+        let js = "import Form from './components/Form'
+export default Form
+";
+        let doc = Document {
+            path: "/project/src/main.js".into(),
+            language: "javascript".into(),
+            version: 1,
+            text: js.into(),
+        };
+        let mut plugin = crate::Vetur::default();
+        let at = text::position(js, js.find("./components/Form").unwrap() + 3);
+        let hits = plugin.definition(&doc, at);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].path, "/project/src/components/Form.vue");
+    }
+
+    #[test]
+    fn import_navigation_is_off_by_default_and_independent_of_template_navigation() {
+        let host = host_with_vue_two();
+        host.set_project_root(Some("/project"));
+        host.add_file("src/components/Form.vue", "<template><div/></template>");
+        let sfc = "<template><div/></template>
+<script>
+import Form from './Form'
+export default Form
+</script>";
+        let doc = Document {
+            path: "/project/src/components/Home.vue".into(),
+            language: "vue".into(),
+            version: 1,
+            text: sfc.into(),
+        };
+        let at = text::position(sfc, sfc.find("./Form").unwrap() + 3);
+        let mut plugin = crate::Vetur::default();
+        // Default: import navigation is off.
+        assert!(plugin.definition(&doc, at).is_empty());
+
+        // Enabling it works even with template navigation turned off.
+        host.set_setting("templateNavigation", "false");
+        host.set_setting("importNavigation", "true");
+        let hits = plugin.definition(&doc, at);
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].path, "/project/src/components/Form.vue");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 id = "jackhb1999.vetur"
 name = "Vue2"
-version = "0.0.5"
+version = "0.0.6"
 description = """
 ### 中文
 OpenIDEA 的 Vue 2 配置适配插件。
@@ -17,6 +17,7 @@ OpenIDEA 的 Vue 2 配置适配插件。
   `[languageServers.vtsls] enabled`，以及存在时的 `[tools.vue-language-server] path` 与
   `[languages.node] interpreter` 是否为正确的可执行文件（未设置不检查）。
 - 支持跳转：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持；本插件提供一定程度的跳转支持——`.vue` 的 `<template>` 里，`@事件`、`:绑定`、`v-*` 指令与 `{{ … }}` 插值中的标识符可跳到 `<script>` 里的 `methods` / `computed` / `watch` / `data` / `props` / `setup` 成员或 `<script setup>` 顶层声明；结果与语言服务器结果合并，`v-for` 作用域变量、mixin、导入函数等仍由语言服务器处理；可在插件设置 `templateNavigation` 中关闭（默认开启）。
+- import 文件跳转（独立开关 `importNavigation`，默认关闭）：`import X from './Form'`（即 `./Form.vue`）、`require('./Form')`、`import('./Form')`、`export … from './Form'`，按 `.vue` → `.ts` → `.tsx` → `.js` → `.jsx` → `.mjs` → `.cjs` → `.json` 及目录 `index.*` 的顺序解析到项目内实际文件；不会误跳到同名 `.css` / `.html` 等资源文件（除非 import 明确写出扩展名）；支持 `@/` 别名（映射到 `src/`）。
 - 侧边栏（网页视图）分「说明 / 配置 / 路径设置 / 操作」四组，展示当前值 → 期望值对照，点击单条诊断即可单独修复，工具栏支持一键修复全部；非 Vue 2 项目工具栏置灰。
 - 运行文件位于应用本地数据目录
   `tools/vue-language-server-versions/<版本>/node_modules/.bin/vue-language-server[.cmd]`；
@@ -49,6 +50,7 @@ configuration for Vue 2:
   Results merge with the language server's (v-for scope variables, mixins and imported
   functions still come from it). Can be turned off with the `templateNavigation` plugin
   setting (on by default).
+- Extension-less import navigation (own `importNavigation` setting, off by default): `import X from './Form'` (meaning `./Form.vue`), `require('./Form')`, `import('./Form')` and `export … from './Form'` resolve to the real file in the project by trying `.vue`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.json` and directory `index.*` in order; same-name `.css` / `.html` assets are never chosen unless the import names them; `@/` aliases map to `src/`.
 - The Vue2 view (an HTML page) has four groups — Info / Configuration / Executable paths /
   Actions — with current vs expected values; activate one issue to fix just that setting,
   or use Fix All from the toolbar. A non-Vue-2 project disables the toolbar.
@@ -65,6 +67,18 @@ configuration for Vue 2:
 authors = ["jackhb1999"]
 license = "MIT"
 change-notes = """
+## 0.0.6
+
+### 中文
+- 新增 import 文件跳转（独立开关 `importNavigation`，默认关闭）：`import X from './Form'`（即 `./Form.vue`）、`require('./Form')`、`import('./Form')`、`export … from './Form'`，按 `.vue` → `.ts` → `.tsx` → `.js` → `.jsx` → `.mjs` → `.cjs` → `.json` 及目录 `index.*` 的顺序解析到项目内实际文件；不会误跳到同名 `.css` / `.html` 等资源文件（除非 import 明确写出扩展名）；支持 `@/` 别名（映射到 `src/`）。光标可放在路径字符串或导入绑定名上。
+- 「支持跳转」（`templateNavigation`）与 import 文件跳转拆分为两个独立设置，可分别开启/关闭；设置页对应分组名为「跳转」。
+- 文档：README 插件设置表补全全部设置项，能力边界与侧边栏「插件说明」补充 import 跳转说明。
+
+### English
+- Added extension-less import navigation (its own `importNavigation` setting, off by default): `import X from './Form'` (meaning `./Form.vue`), `require('./Form')`, `import('./Form')` and `export … from './Form'` resolve to the real file in the project by trying `.vue`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.json` and directory `index.*` in order; same-name `.css` / `.html` assets are never chosen unless the import names them; `@/` aliases map to `src/`. The caret can sit on the specifier string or on the imported binding.
+- Split "Navigation support" (`templateNavigation`) and import navigation into two independent settings, each switchable on its own; the settings group is named "Navigation".
+- Docs: the README settings table now lists every setting, and the capability notes and side bar "About" mention import navigation.
+
 ## 0.0.5
 
 ### 中文
@@ -180,7 +194,7 @@ languages = ["json", "jsonc", "toml"]
 # Go to Definition in Vue templates (@click="method", :prop, {{ expr }}).
 [[contributes.providers]]
 kinds = ["definition"]
-languages = ["vue"]
+languages = ["vue", "javascript", "typescript", "javascriptreact", "typescriptreact"]
 
 [[contributes.views]]
 id = "vetur"

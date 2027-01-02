@@ -4,7 +4,7 @@
 
 ## 能力边界
 
-Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服务器的 **vtsls + vue-language-server**（hybrid 模式，`@vue/typescript-plugin`）提供。本插件不实现语法高亮；主要负责检查并修复这两个语言服务读取的项目配置，并提供**支持跳转**：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持，插件提供一定程度的跳转支持。
+Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服务器的 **vtsls + vue-language-server**（hybrid 模式，`@vue/typescript-plugin`）提供。本插件不实现语法高亮；主要负责检查并修复这两个语言服务读取的项目配置，并提供**支持跳转**：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持，插件提供一定程度的跳转支持。另可按设置（`importNavigation`，默认关闭）解析省略扩展名的 `import`/`require` 到项目内的实际文件。
 
 ## 它会检查什么
 
@@ -31,6 +31,7 @@ Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服�
   - `props: ['x']` / `props: { x: … }`、`setup() { return { x } }`
   - `<script setup>`：顶层 `function x() {}` / `const x = …`
   - 只在光标位于模板表达式内、且标识符在本文件脚本里有对应成员时才返回结果；`v-for` 作用域变量、mixin、导入的函数、`this.xxx` 成员等仍由语言服务器处理。插件结果与语言服务器结果合并显示，语言服务器能解析时不冲突。
+- **省略扩展名的 import 跳转（受插件设置 `importNavigation` 开关控制，默认关闭）**：`import JNPFForm from './Form'`（即 `./Form.vue`）、`require('./Form')`、`import('./Form')`、`export … from './Form'` 这类写法，光标停在路径字符串或导入绑定名上按跳转，会解析到项目里实际存在的文件：按 webpack / Vue CLI 的优先级依次尝试 `.vue`、`.ts`、`.tsx`、`.js`、`.jsx`、`.mjs`、`.cjs`、`.json`，再试目录下的 `index.*`；同名的 `.css`、`.scss`、`.html` 等资源文件**不会**被选中（除非 import 明确写出扩展名，如 `import './Form.css'`）；也支持 `@/` 别名（`@/components/Form` → `src/components/Form.vue`）。`import Vue from 'vue'` 这类裸包名，以及 `jsconfig.json` 里自定义的其它 `paths` 别名仍交给语言服务器。
 - **编辑器内诊断与快速修复**：打开 `jsconfig.json`、`tsconfig.json` 或 `.openidea/settings.toml` 时，问题直接标在出错的键／值上，光标停在问题行按 `Alt+Enter` 即可单独修复该项。
 - **侧边栏**（Vue2 视图，网页视图）分为四个分组：
   - **说明**：当前项目、插件说明、Vue Language Server 版本提示，以及未配置 path / Node 解释器时的提示；
@@ -44,7 +45,7 @@ Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服�
   - `Fix Settings`：只补充／修复 `.openidea/settings.toml`（`path` / `interpreter` 按插件设置写入）
   - `Fix All`：同时修复以上两类
   - `Copy TOML`：把推荐片段复制到剪贴板
-- **插件设置页**（Settings › Plugins › Vue2）：分组顺序为「模板」在最上，随后 `jsconfig.json`、`Vue Language Server`、`可执行文件路径`；`vueLanguageServerExecutablePath` / `nodeInterpreterPath` 两个文本框是期望值（见上表）；下方两个「用文件选择器选择…」按钮会打开系统文件管理器选可执行文件，选中的路径写入 `.openidea/settings.toml`（`[tools.vue-language-server] path` / `[languages.node] interpreter`）——IDE 不允许插件写自己的设置项，所以文本框不会被回填，实际回显在侧边栏「路径设置」里。
+- **插件设置页**（Settings › Plugins › Vue2）：分组顺序为「跳转」在最上，随后 `jsconfig.json`、`Vue Language Server`、`可执行文件路径`；`vueLanguageServerExecutablePath` / `nodeInterpreterPath` 两个文本框是期望值（见上表）；下方两个「用文件选择器选择…」按钮会打开系统文件管理器选可执行文件，选中的路径写入 `.openidea/settings.toml`（`[tools.vue-language-server] path` / `[languages.node] interpreter`）——IDE 不允许插件写自己的设置项，所以文本框不会被回填，实际回显在侧边栏「路径设置」里。
 - **命令面板**：
   - `Vue2: Choose Vue Language Server Executable…` / `Vue2: Choose Node Interpreter…` — 直接打开文件管理器选可执行文件并写入 `.openidea/settings.toml`
   - `Vue2: Diagnose Vue 2 Setup` — 生成完整报告并打开侧边栏
@@ -93,7 +94,12 @@ enabled = true
 | `vueLanguageServerExecutablePath` | 填了则要求 `[tools.vue-language-server] path` 等于它并在修复时写入；留空则只校验已有值（无则不检查） |
 | `nodeInterpreterPath` | 填了则要求 `[languages.node] interpreter` 等于它并在修复时写入（缺失时补 `packageManager`/`runtime`）；留空则只校验已有值。Vue 2 适配 Node 14–18 |
 | `autoFixJsconfig` | 打开 Vue 2 项目／保存配置时自动修复 `jsconfig.json` |
-| `templateNavigation` | 支持跳转开关，默认开启；关闭后跳转完全交给 vtsls + vue-language-server |
+| `strictFunctionTypes` | 要求 `compilerOptions.strictFunctionTypes`（或 `strict`）开启，否则 Vue 2.7 模板内 `this` 跳转失效 |
+| `manageAlias` | 为 Vue CLI / webpack 项目补 `baseUrl: "."` 与 `paths["@/*"] → ["src/*"]` |
+| `manageVueCompilerOptions` | 按 `package.json` 的 vue 版本维护顶层 `vueCompilerOptions` |
+| `checkServerVersion` | 检查项目内 `@vue/language-server` 版本，3.1+ 提示固定为 `3.0.11` |
+| `templateNavigation` | 支持跳转（`.vue` 模板内成员跳转）开关，默认开启 |
+| `importNavigation` | 省略扩展名的 import 文件跳转开关（`import X from './Form'` → `Form.vue`），默认关闭 |
 
 ## 运行文件路径与跨平台默认值
 

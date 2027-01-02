@@ -5,7 +5,7 @@
       "title": "Navigation support",
       "description": "Go to Definition in .vue templates. Because the related LSP integration can have issues, method go-to-definition may not work; this plugin provides a degree of navigation support: identifiers in @event handlers, :bind values, v-* directives and {{ … }} interpolations jump to the matching methods / computed / watch / data / props / setup member or a <script setup> top-level declaration in the same file. It only responds when the caret is inside a template expression and the identifier resolves in the script; its results merge with the language server's. Turn this off to leave navigation entirely to vtsls + vue-language-server.",
       "default": true,
-      "group": "Template"
+      "group": "Navigation"
     },
     "autoFixJsconfig": {
       "type": "boolean",
@@ -62,6 +62,13 @@
       "description": "Path to the Node.js executable that .openidea/settings.toml should set as [languages.node] interpreter. It must be the executable file, not the install folder: on Windows node.exe (for example C:\\Program Files\nodejs\node.exe or an nvm folder); on macOS/Linux the node binary under bin/. Leave empty to only validate whatever the project already has (nothing checked when absent); when filled in, the plugin checks that the project settings use exactly this interpreter and writes it on fix, adding packageManager = \"npm\" and runtime = \"node\" when they are missing. You can also pick the executable with the file dialog in the Vue2 side bar's \"Executable paths\" section. Vue 2 toolchains target Node 14-18; projects on newer Node often need an older interpreter pinned here.",
       "default": "",
       "group": "Executable paths"
+    },
+    "importNavigation": {
+      "type": "boolean",
+      "title": "Import navigation",
+      "description": "Go to Definition for extension-less imports: `import Form from './Form'` (meaning `./Form.vue`), `require('./Form')`, `import('./Form')` and `export … from './Form'`. Put the caret on the specifier string or on the imported binding; the plugin resolves it to the real file by trying `.vue`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.json` and then directory `index.*` in order. Same-name `.css` / `.scss` / `.html` assets are never chosen unless the import names them (for example `import './Form.css'`). `@/` aliases resolve to `src/`. Off by default; bare package imports go to the language server as usual.",
+      "default": false,
+      "group": "Navigation"
     }
   }
 }
