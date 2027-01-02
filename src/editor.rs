@@ -735,7 +735,6 @@ export default Form
         let host = openidea_plugin::mock::MockHost::install();
         host.set_project_root(Some("/project"));
         host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
-        host.add_file("jsconfig.json", r#"{"compilerOptions": {}}"#);
         let mut plugin = crate::Vetur::default();
         assert!(
             plugin
@@ -762,7 +761,7 @@ export default Form
         let at = text::position(sfc, sfc.find("showPicture").unwrap() + 3);
         assert!(plugin.definition(&vue_doc, at).is_empty());
 
-        // Vite needs jsconfig.json as well; once it exists the providers work.
+        // A Vue marker turns the providers on.
         host.add_file("vite.config.js", "export default {};");
         assert_eq!(plugin.definition(&vue_doc, at).len(), 1);
         assert!(

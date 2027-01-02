@@ -11,10 +11,10 @@ Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服�
 插件只在满足以下 `when` 条件的项目中激活（Vue2 侧边栏视图与全部命令只在此时出现/可用；编辑器诊断、快速修复与跳转也只在这些项目中生效）：
 
 ```
-workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))
+workspaceContains:package.json && (workspaceContains:vue.config.js || workspaceContains:vite.config.js || workspaceContains:vite.config.ts || workspaceContains:src/App.vue || workspaceContains:nuxt.config.js || workspaceContains:build/webpack.base.conf.js || workspaceContains:webpack.config.js || workspaceContains:jsconfig.json)
 ```
 
-即项目根目录需要同时有 `package.json` 与 `vue.config.js`（Vue CLI / webpack 项目），或同时有 `package.json`、`vite.config.js` 与 `jsconfig.json`（Vite 项目）。其它项目（如 Java 项目、未匹配上述结构的项目）中插件不显示入口，也不产生诊断或跳转结果；`plugin.toml` 的 `activation` 也收窄为 `on-view:vetur` 与 `on-command:*`，不再因打开 `.vue` 文件或保存文件而在无关项目中激活。
+即项目根目录需要有 `package.json`，并至少存在以下一个 Vue 项目标记文件：`vue.config.js`（Vue CLI）、`vite.config.js` / `vite.config.ts`（Vite）、`src/App.vue`（Vue CLI / Vite 模板常见入口，即使没有 `vue.config.js` 和 `jsconfig.json` 也能识别）、`nuxt.config.js`（Nuxt 2）、`build/webpack.base.conf.js`（老 vue-cli webpack 模板）、`webpack.config.js` 或 `jsconfig.json`。其它项目（如 Java 项目、未匹配上述结构的项目）中插件不显示入口，也不产生诊断或跳转结果；`plugin.toml` 的 `activation` 也收窄为 `on-view:vetur` 与 `on-command:*`，不再因打开 `.vue` 文件或保存文件而在无关项目中激活。
 
 ## 它会检查什么
 

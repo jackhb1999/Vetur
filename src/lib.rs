@@ -120,17 +120,33 @@ impl Settings {
     }
 }
 
+/// Root files that mark a Vue project: Vue CLI / webpack (`vue.config.js`,
+/// `build/webpack.base.conf.js`), Vite (`vite.config.js` / `.ts`), Nuxt 2
+/// (`nuxt.config.js`), a plain webpack config, or a Vite `jsconfig.json`; plus
+/// `src/App.vue`, which Vue CLI / Vite templates have even when `vue.config.js`
+/// and `jsconfig.json` are absent.
+const WORKSPACE_MARKERS: &[&str] = &[
+    "vue.config.js",
+    "vite.config.js",
+    "vite.config.ts",
+    "src/App.vue",
+    "nuxt.config.js",
+    "build/webpack.base.conf.js",
+    "webpack.config.js",
+    "jsconfig.json",
+];
+
 /// `when` clause of the sidebar view and every command in `plugin.toml`: the
-/// plugin only shows up in a Vue CLI / webpack project (`package.json` +
-/// `vue.config.js`) or a Vite project with `jsconfig.json`.
-pub const WORKSPACE_WHEN: &str = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))";
+/// plugin only shows up in a project with `package.json` and one of the Vue
+/// markers in [`WORKSPACE_MARKERS`].
+pub const WORKSPACE_WHEN: &str = "workspaceContains:package.json && (workspaceContains:vue.config.js || workspaceContains:vite.config.js || workspaceContains:vite.config.ts || workspaceContains:src/App.vue || workspaceContains:nuxt.config.js || workspaceContains:build/webpack.base.conf.js || workspaceContains:webpack.config.js || workspaceContains:jsconfig.json)";
 
 /// Whether the open project matches the activation markers in [`WORKSPACE_WHEN`].
 /// Editor providers run whenever the IDE calls them, so this gates them too:
 /// outside these projects the plugin stays inert even if its code was woken.
 pub(crate) fn workspace_matches(project: &host::Project) -> bool {
     let has = |rel: &str| project.exists(rel).unwrap_or(false);
-    has("package.json") && (has("vue.config.js") || (has("vite.config.js") && has("jsconfig.json")))
+    has("package.json") && WORKSPACE_MARKERS.iter().any(|marker| has(marker))
 }
 
 fn current_project(ctx: Option<&Invocation>) -> Option<host::Project> {
@@ -2152,6 +2168,13 @@ mod tests {
 
     #[test]
     fn vue_workspace_markers_decide_whether_the_plugin_activates() {
+        for marker in WORKSPACE_MARKERS {
+            assert!(
+                WORKSPACE_WHEN.contains(&format!("workspaceContains:{marker}")),
+                "{marker} is in the runtime gate but not in WORKSPACE_WHEN"
+            );
+        }
+
         let host = MockHost::install();
         host.set_project_root(Some("/project"));
         let invocation = host.invocation();
@@ -2163,31 +2186,46 @@ mod tests {
         assert!(!plugin.is_vue2);
         assert!(plugin.diagnostics.is_empty());
 
-        // package.json + vite.config.js alone is not enough: jsconfig.json is required.
+        // A plain JS project with only package.json is not enough either.
         host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
-        host.add_file("vite.config.js", "export default {};");
         plugin.render(VIEW, None, &invocation).unwrap();
         assert!(!plugin.is_vue2);
 
-        // Vite + jsconfig.json matches.
-        host.add_file("jsconfig.json", r#"{"compilerOptions": {}}"#);
-        plugin.render(VIEW, None, &invocation).unwrap();
-        assert!(plugin.is_vue2);
-        assert!(
-            plugin
-                .diagnostics
-                .iter()
-                .any(|d| d.key == "strict-function-types")
-        );
+        // Any single Vue marker turns the plugin on.
+        for marker in WORKSPACE_MARKERS {
+            let host = MockHost::install();
+            host.set_project_root(Some("/marker"));
+            host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+            host.add_file(
+                marker,
+                match *marker {
+                    "src/App.vue" => "<template><div/></template>",
+                    "jsconfig.json" => r#"{"compilerOptions": {}}"#,
+                    _ => "module.exports = {};",
+                },
+            );
+            let invocation = host.invocation();
+            let mut plugin = Vetur::default();
+            plugin.render(VIEW, None, &invocation).unwrap();
+            assert!(plugin.is_vue2, "marker {marker} should activate the plugin");
+        }
 
-        // Vue CLI / webpack projects match through vue.config.js.
+        // A Vue CLI project without vue.config.js (but with src/App.vue and a
+        // jsconfig.json) still reports config diagnostics.
         let cli = MockHost::install();
         cli.set_project_root(Some("/cli"));
         cli.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
-        cli.add_file("vue.config.js", "module.exports = {};");
+        cli.add_file("src/App.vue", "<template><div/></template>");
+        cli.add_file("jsconfig.json", r#"{"compilerOptions": {}}"#);
         let cli_invocation = cli.invocation();
         let mut cli_plugin = Vetur::default();
         cli_plugin.render(VIEW, None, &cli_invocation).unwrap();
         assert!(cli_plugin.is_vue2);
+        assert!(
+            cli_plugin
+                .diagnostics
+                .iter()
+                .any(|d| d.key == "strict-function-types")
+        );
     }
 }
