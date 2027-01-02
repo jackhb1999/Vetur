@@ -47,12 +47,18 @@ fn project() -> Option<host::Project> {
     host::invoking_project().or_else(|| host::projects().ok()?.into_iter().next())
 }
 
+/// The open project when it matches the plugin's activation markers; outside
+/// those projects the editor providers stay silent.
+fn active_project() -> Option<host::Project> {
+    project().filter(crate::workspace_matches)
+}
+
 /// The project's Vue facts and the issues of an unsaved config document.
 fn analyze(doc: &Document) -> Option<(VueProject, ConfigState, Vec<ConfigIssue>)> {
     if !is_config(&doc.path) {
         return None;
     }
-    let files = HostFiles(project()?);
+    let files = HostFiles(active_project()?);
     let project = vue::detect(&files)?;
     let state = ConfigState::from_text(config_name(&doc.path), &doc.text);
     let settings = crate::Settings::load().config;
@@ -208,7 +214,7 @@ fn ide_fix_title(issue: &IdeIssue, chinese: bool) -> String {
 }
 
 fn analyze_ide(doc: &Document) -> Option<Vec<IdeIssue>> {
-    if !is_ide_settings(&doc.path) || project().is_none() {
+    if !is_ide_settings(&doc.path) || active_project().is_none() {
         return None;
     }
     let settings = crate::Settings::load();
@@ -265,6 +271,10 @@ impl Providers for crate::Vetur {
     /// Template -> script navigation in `.vue` files (merged with the language
     /// server's results by the host).
     fn definition(&mut self, doc: &Document, at: Position) -> Vec<Location> {
+        let project = active_project();
+        if project.is_none() {
+            return Vec::new();
+        }
         let settings = crate::Settings::load();
         if settings.template_navigation {
             let template = crate::vue_nav::definition(&doc.path, &doc.text, at);
@@ -276,7 +286,6 @@ impl Providers for crate::Vetur {
             return Vec::new();
         }
         // Extension-less imports (`import Form from './Form'` → `Form.vue`).
-        let project = project();
         let root = project.as_ref().and_then(|p| p.root().ok());
         crate::import_nav::definition(
             &doc.path,
@@ -490,6 +499,7 @@ mod tests {
         let host = openidea_plugin::mock::MockHost::install();
         host.set_project_root(Some("/project"));
         host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file("vue.config.js", "module.exports = {};");
         host
     }
 
@@ -530,7 +540,7 @@ mod tests {
         let _host = host_with_vue_two();
         let mut plugin = crate::Vetur::default();
         let found = plugin.diagnostics(&document(
-            "{\n  \"compilerOptions\": {\n    \"strict\": true\n  },\n  \"include\": [\"src/**/*\"],\n  \"vueCompilerOptions\": {\"target\": 2.7}\n}",
+            "{\n  \"compilerOptions\": {\n    \"strict\": true,\n    \"baseUrl\": \".\",\n    \"paths\": {\"@/*\": [\"src/*\"]}\n  },\n  \"include\": [\"src/**/*\"],\n  \"vueCompilerOptions\": {\"target\": 2.7}\n}",
         ));
         assert!(found.is_empty(), "{found:?}");
     }
@@ -717,6 +727,49 @@ export default Form
             plugin
                 .code_actions(&doc, Range::new(Position::new(0, 0), Position::new(0, 0)))
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn stays_inert_outside_the_activation_markers() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.set_project_root(Some("/project"));
+        host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file("jsconfig.json", r#"{"compilerOptions": {}}"#);
+        let mut plugin = crate::Vetur::default();
+        assert!(
+            plugin
+                .diagnostics(&document(r#"{"compilerOptions": {}}"#))
+                .is_empty()
+        );
+
+        let settings = Document {
+            path: "/project/.openidea/settings.toml".into(),
+            language: "toml".into(),
+            version: 1,
+            text: "[toolDownloads]\nvueLanguageServerVersion = \"latest\"\n".into(),
+        };
+        assert!(plugin.diagnostics(&settings).is_empty());
+
+        let sfc = "<template><button @click=\"showPicture\">x</button></template>
+<script>export default { methods: { showPicture() {} } };</script>";
+        let vue_doc = Document {
+            path: "/project/src/App.vue".into(),
+            language: "vue".into(),
+            version: 1,
+            text: sfc.into(),
+        };
+        let at = text::position(sfc, sfc.find("showPicture").unwrap() + 3);
+        assert!(plugin.definition(&vue_doc, at).is_empty());
+
+        // Vite needs jsconfig.json as well; once it exists the providers work.
+        host.add_file("vite.config.js", "export default {};");
+        assert_eq!(plugin.definition(&vue_doc, at).len(), 1);
+        assert!(
+            plugin
+                .diagnostics(&document(r#"{"compilerOptions": {}}"#))
+                .iter()
+                .any(|d| d.code.as_deref() == Some("strict-function-types"))
         );
     }
 }

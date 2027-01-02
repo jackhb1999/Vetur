@@ -120,6 +120,19 @@ impl Settings {
     }
 }
 
+/// `when` clause of the sidebar view and every command in `plugin.toml`: the
+/// plugin only shows up in a Vue CLI / webpack project (`package.json` +
+/// `vue.config.js`) or a Vite project with `jsconfig.json`.
+pub const WORKSPACE_WHEN: &str = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))";
+
+/// Whether the open project matches the activation markers in [`WORKSPACE_WHEN`].
+/// Editor providers run whenever the IDE calls them, so this gates them too:
+/// outside these projects the plugin stays inert even if its code was woken.
+pub(crate) fn workspace_matches(project: &host::Project) -> bool {
+    let has = |rel: &str| project.exists(rel).unwrap_or(false);
+    has("package.json") && (has("vue.config.js") || (has("vite.config.js") && has("jsconfig.json")))
+}
+
 fn current_project(ctx: Option<&Invocation>) -> Option<host::Project> {
     ctx.and_then(|c| c.project())
         .or_else(host::invoking_project)
@@ -140,6 +153,11 @@ impl Vetur {
             return Ok(());
         };
         self.chinese = host::locale().starts_with("zh");
+        if !workspace_matches(&project) {
+            self.diagnostics.clear();
+            self.is_vue2 = false;
+            return Ok(());
+        }
         let files = HostFiles { project: &project };
         let settings = Settings::load();
         self.diagnostics = diagnostics::diagnose(
@@ -1539,6 +1557,7 @@ mod tests {
             "package.json",
             r#"{"dependencies": {"vue": "^2.7.16", "@vue/cli-service": "^5.0.0"}}"#,
         );
+        host.add_file("vue.config.js", "module.exports = {};");
         host.add_file("jsconfig.json", "{\n  // keep this comment\n  \"compilerOptions\": {\n    \"allowJs\": true,\n  },\n  \"include\": [\"src/**/*\"],\n}");
         host.add_file(ide_settings::SETTINGS_PATH, &healthy_settings());
         let invocation = host.invocation();
@@ -1761,6 +1780,7 @@ mod tests {
     fn render_shows_the_sections_and_path_inputs() {
         let host = MockHost::install();
         host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file("vue.config.js", "module.exports = {};");
         host.add_file("jsconfig.json", r#"{"compilerOptions": {}}"#);
         let invocation = host.invocation();
         let mut plugin = Vetur::default();
@@ -1801,6 +1821,7 @@ mod tests {
             "package.json",
             r#"{"dependencies": {"spring-boot": "3.0.0"}}"#,
         );
+        host.add_file("vue.config.js", "module.exports = {};");
         let invocation = host.invocation();
         let mut plugin = Vetur::default();
         let view = plugin.render(VIEW, None, &invocation).unwrap();
@@ -1821,6 +1842,7 @@ mod tests {
     fn vue_two_project_enables_the_toolbar() {
         let host = MockHost::install();
         host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file("vue.config.js", "module.exports = {};");
         let invocation = host.invocation();
         let mut plugin = Vetur::default();
         let view = plugin.render(VIEW, None, &invocation).unwrap();
@@ -1857,6 +1879,7 @@ mod tests {
         let host = MockHost::install().with_capabilities(GRANTED);
         host.set_project_root(Some("/project"));
         host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file("vue.config.js", "module.exports = {};");
         host.add_file(ide_settings::SETTINGS_PATH, &healthy_settings());
         let invocation = host.invocation();
         let mut plugin = Vetur::default();
@@ -1891,6 +1914,7 @@ mod tests {
         let host = MockHost::install().with_capabilities(GRANTED);
         host.set_project_root(Some("/project"));
         host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file("vue.config.js", "module.exports = {};");
         host.add_file(ide_settings::SETTINGS_PATH, &healthy_settings());
         host.answer_next_prompt(Some(&["C:/tools/vue-language-server.cmd"]));
         let invocation = host.invocation();
@@ -2099,5 +2123,71 @@ mod tests {
             .is_empty(),
             "{settings}"
         );
+    }
+
+    #[test]
+    fn manifest_gates_the_view_and_commands_on_the_vue_workspace_markers() {
+        let manifest = include_str!("../plugin.toml");
+        let expected = format!("when = \"{WORKSPACE_WHEN}\"");
+        let gated = manifest
+            .lines()
+            .filter(|line| line.trim() == expected.as_str())
+            .count();
+        assert_eq!(
+            gated, 17,
+            "the view and all 16 commands share the activation when clause"
+        );
+        for removed in [
+            "on-language:vue",
+            "on-event:file-saved",
+            "on-event:files-changed",
+        ] {
+            assert!(
+                !manifest.contains(removed),
+                "{removed} would activate the plugin outside the workspace markers"
+            );
+        }
+        assert!(manifest.contains("\"on-view:vetur\""));
+    }
+
+    #[test]
+    fn vue_workspace_markers_decide_whether_the_plugin_activates() {
+        let host = MockHost::install();
+        host.set_project_root(Some("/project"));
+        let invocation = host.invocation();
+        let mut plugin = Vetur::default();
+
+        // A Java-like project without the Vue markers stays inactive.
+        host.add_file("pom.xml", "<project/>");
+        plugin.render(VIEW, None, &invocation).unwrap();
+        assert!(!plugin.is_vue2);
+        assert!(plugin.diagnostics.is_empty());
+
+        // package.json + vite.config.js alone is not enough: jsconfig.json is required.
+        host.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        host.add_file("vite.config.js", "export default {};");
+        plugin.render(VIEW, None, &invocation).unwrap();
+        assert!(!plugin.is_vue2);
+
+        // Vite + jsconfig.json matches.
+        host.add_file("jsconfig.json", r#"{"compilerOptions": {}}"#);
+        plugin.render(VIEW, None, &invocation).unwrap();
+        assert!(plugin.is_vue2);
+        assert!(
+            plugin
+                .diagnostics
+                .iter()
+                .any(|d| d.key == "strict-function-types")
+        );
+
+        // Vue CLI / webpack projects match through vue.config.js.
+        let cli = MockHost::install();
+        cli.set_project_root(Some("/cli"));
+        cli.add_file("package.json", r#"{"dependencies": {"vue": "^2.7.16"}}"#);
+        cli.add_file("vue.config.js", "module.exports = {};");
+        let cli_invocation = cli.invocation();
+        let mut cli_plugin = Vetur::default();
+        cli_plugin.render(VIEW, None, &cli_invocation).unwrap();
+        assert!(cli_plugin.is_vue2);
     }
 }

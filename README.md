@@ -6,6 +6,16 @@
 
 Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服务器的 **vtsls + vue-language-server**（hybrid 模式，`@vue/typescript-plugin`）提供。本插件不实现语法高亮；主要负责检查并修复这两个语言服务读取的项目配置，并提供**支持跳转**：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持，插件提供一定程度的跳转支持。另可按设置（`importNavigation`，默认关闭）解析省略扩展名的 `import`/`require` 到项目内的实际文件。
 
+## 激活条件
+
+插件只在满足以下 `when` 条件的项目中激活（Vue2 侧边栏视图与全部命令只在此时出现/可用；编辑器诊断、快速修复与跳转也只在这些项目中生效）：
+
+```
+workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))
+```
+
+即项目根目录需要同时有 `package.json` 与 `vue.config.js`（Vue CLI / webpack 项目），或同时有 `package.json`、`vite.config.js` 与 `jsconfig.json`（Vite 项目）。其它项目（如 Java 项目、未匹配上述结构的项目）中插件不显示入口，也不产生诊断或跳转结果；`plugin.toml` 的 `activation` 也收窄为 `on-view:vetur` 与 `on-command:*`，不再因打开 `.vue` 文件或保存文件而在无关项目中激活。
+
 ## 它会检查什么
 
 运行 `Vue2: Diagnose Vue 2 Setup` 会打开右侧 **Vue2** 视图并给出一份具体报告（当前值 → 期望值），覆盖：
@@ -38,7 +48,7 @@ Vue 2 的高亮、补全、悬停与跳转等语言能力由 OpenIDEA 语言服�
   - **配置**：`jsconfig.json` / `tsconfig.json` 与 `.openidea/settings.toml` 的当前值 → 期望值和逐项诊断，点击任意一条带 ✗ 的诊断即只修复该项；
   - **路径设置**：Vue Language Server 可执行文件与 Node 解释器两个输入框，各带「浏览…」（文件选择器，选完写入 `.openidea/settings.toml` 并回显到输入框）和「清除」按钮；
   - **操作**：一键修复全部、修复 jsconfig.json、修复 .openidea/settings.toml、复制 settings.toml 片段、打开插件设置。
-  非 Vue 2 项目只显示「当前项目不是 Vue 2 项目」，工具栏按钮全部置灰不可点击。
+  在满足激活条件的项目中，非 Vue 2 项目（如 Vue 3）只显示「当前项目不是 Vue 2 项目」，工具栏按钮全部置灰不可点击；不满足激活条件的项目不显示该视图。
 - **工具栏**（路径选择已移到侧边栏「路径设置」组，工具栏不再提供 Set Path）：
   - `Refresh`：重新诊断并刷新侧边栏
   - `Fix jsconfig`：只修复 `jsconfig.json` / `tsconfig.json`

@@ -1,6 +1,6 @@
 id = "jackhb1999.vetur"
 name = "Vue2"
-version = "0.0.6"
+version = "0.0.7"
 description = """
 ### 中文
 OpenIDEA 的 Vue 2 配置适配插件。
@@ -8,6 +8,7 @@ OpenIDEA 的 Vue 2 配置适配插件。
 语法高亮、补全、跳转等能力由 OpenIDEA 中语言服务器的 `vtsls` + `vue-language-server`
 （hybrid 模式）提供；本插件只负责把它们适配到 Vue 2 项目：
 
+- 仅在 Vue 项目根目录满足 `workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))` 时激活：侧边栏视图与全部命令只在满足该条件的项目中显示/可用，编辑器诊断与跳转也只在这些项目中生效。
 - 根据 `package.json` 中的 vue 版本补全 `vueCompilerOptions`：Vue 2.7 为
   `{"target": 2.7}`，2.6 及更旧为 `{"target": 2}`（`experimentalCompatMode` 可选）。
 - 识别 Vue 2 项目，检查 `jsconfig.json` / `tsconfig.json` 中影响 vtsls 解析与跳转的
@@ -18,7 +19,7 @@ OpenIDEA 的 Vue 2 配置适配插件。
   `[languages.node] interpreter` 是否为正确的可执行文件（未设置不检查）。
 - 支持跳转：由于相关 LSP 衔接工作存在问题，方法跳转可能不被支持；本插件提供一定程度的跳转支持——`.vue` 的 `<template>` 里，`@事件`、`:绑定`、`v-*` 指令与 `{{ … }}` 插值中的标识符可跳到 `<script>` 里的 `methods` / `computed` / `watch` / `data` / `props` / `setup` 成员或 `<script setup>` 顶层声明；结果与语言服务器结果合并，`v-for` 作用域变量、mixin、导入函数等仍由语言服务器处理；可在插件设置 `templateNavigation` 中关闭（默认开启）。
 - import 文件跳转（独立开关 `importNavigation`，默认关闭）：`import X from './Form'`（即 `./Form.vue`）、`require('./Form')`、`import('./Form')`、`export … from './Form'`，按 `.vue` → `.ts` → `.tsx` → `.js` → `.jsx` → `.mjs` → `.cjs` → `.json` 及目录 `index.*` 的顺序解析到项目内实际文件；不会误跳到同名 `.css` / `.html` 等资源文件（除非 import 明确写出扩展名）；支持 `@/` 别名（映射到 `src/`）。
-- 侧边栏（网页视图）分「说明 / 配置 / 路径设置 / 操作」四组，展示当前值 → 期望值对照，点击单条诊断即可单独修复，工具栏支持一键修复全部；非 Vue 2 项目工具栏置灰。
+- 侧边栏（网页视图）分「说明 / 配置 / 路径设置 / 操作」四组，展示当前值 → 期望值对照，点击单条诊断即可单独修复，工具栏支持一键修复全部；满足激活条件但非 Vue 2 的项目工具栏置灰。
 - 运行文件位于应用本地数据目录
   `tools/vue-language-server-versions/<版本>/node_modules/.bin/vue-language-server[.cmd]`；
   Vue2 侧边栏「路径设置」提供两个输入框 + 浏览/清除按钮，用文件选择器选可执行文件并写入
@@ -33,6 +34,7 @@ Syntax highlighting, completion and go-to-definition are provided by OpenIDEA's
 `vtsls` + `vue-language-server` (hybrid mode). Vue2 only adapts their project
 configuration for Vue 2:
 
+- Activates only when the project root matches `workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))`: the side bar view and every command appear only in such projects, and editor diagnostics and navigation stay inert elsewhere.
 - Adds the `vueCompilerOptions` block for the project's Vue version: `{"target": 2.7}`
   for Vue 2.7, `{"target": 2}` for older Vue 2 releases (`experimentalCompatMode` is optional).
 - Detects Vue 2 projects and checks `jsconfig.json` / `tsconfig.json` for the options
@@ -67,6 +69,18 @@ configuration for Vue 2:
 authors = ["jackhb1999"]
 license = "MIT"
 change-notes = """
+## 0.0.7
+
+### 中文
+- 插件只在满足 `workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))` 的项目中激活：Vue2 侧边栏视图与全部命令仅在匹配项目中显示/可用；编辑器诊断、快速修复与跳转在其它项目中保持静默。
+- `plugin.toml` 的 `activation` 收窄为 `on-view:vetur` 与 `on-command:*`，不再因打开 `.vue` 文件或保存文件而在无关项目中激活。
+- README 增加「激活条件」说明。
+
+### English
+- The plugin activates only in projects matching `workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))`: the Vue2 side bar view and every command appear only there; editor diagnostics, quick fixes and navigation stay inert elsewhere.
+- Narrowed `activation` in `plugin.toml` to `on-view:vetur` and `on-command:*`; opening `.vue` files or saving files no longer activates it in unrelated projects.
+- README gained an "Activation" section.
+
 ## 0.0.6
 
 ### 中文
@@ -163,10 +177,7 @@ icon = "icon.svg"
 engines.openidea = "^1.20"
 wasm = "dist/plugin.wasm"
 activation = [
-    "on-language:vue",
     "on-view:vetur",
-    "on-event:file-saved",
-    "on-event:files-changed",
     "on-command:*",
 ]
 
@@ -201,87 +212,104 @@ id = "vetur"
 title = "Vue2"
 icon = "icon.svg"
 location = "right"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "diagnose"
 title = "Vue2: Diagnose Vue 2 Setup"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "fix-jsconfig"
 title = "Vue2: Fix jsconfig.json for Vue 2"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "fix-settings"
 title = "Vue2: Fix .openidea/settings.toml"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "fix-all"
 title = "Vue2: Fix Everything"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "fix-issue"
 title = "Vue2: Fix Selected Issue"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "copy-settings-snippet"
 title = "Vue2: Copy settings.toml Snippet"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "open-settings-file"
 title = "Vue2: Open .openidea/settings.toml"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "fix-version"
 title = "Vue2: Pin Vue Language Server to 3.0.11"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 
 [[contributes.commands]]
 id = "set-vue-language-server-path"
 title = "Vue2: Set Vue Language Server Executable Path"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "set-node-interpreter-path"
 title = "Vue2: Set Node Interpreter Path"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "browse-vue-language-server-path"
 title = "Vue2: Choose Vue Language Server Executable…"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "browse-node-interpreter-path"
 title = "Vue2: Choose Node Interpreter…"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "open-permissions"
 title = "Vue2: Grant Optional Permissions"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "open-view"
 title = "Vue2: Open"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "open-settings"
 title = "Vue2: Open Settings"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [[contributes.commands]]
 id = "open-config"
 title = "Vue2: Open Project Config"
 category = "Vue2"
+when = "workspaceContains:package.json && (workspaceContains:vue.config.js || (workspaceContains:vite.config.js && workspaceContains:jsconfig.json))"
 
 [contributes.settings]
 title = "Vue2"
